@@ -1,0 +1,115 @@
+name: iOS 网页提交编译
+
+# 由服务器 worker.sh 通过 workflow_dispatch 触发，参数来自网页表单
+# 必须存在于仓库默认分支，worker.sh 会自动把它提交上去
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_dir:
+        description: '工程目录（相对仓库根，如 . 或 ios）'
+        required: true
+        default: '.'
+      scheme:
+        description: 'Scheme 名'
+        required: true
+      configuration:
+        description: 'Release 或 Debug'
+        required: true
+        default: 'Release'
+      ref_tag:
+        description: '任务标记（服务器传的 job id）'
+        required: false
+        default: ''
+
+concurrency:
+  group: ios-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打印工具链与参数
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos --show-sdk-version
+          echo "project_dir : ${{ inputs.project_dir }}"
+          echo "scheme      : ${{ inputs.scheme }}"
+          echo "configuration: ${{ inputs.configuration }}"
+          echo "ref_tag     : ${{ inputs.ref_tag }}"
+
+      - name: 安装 CocoaPods 依赖
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          if [ -f Podfile ]; then
+            sudo gem install cocoapods --no-document
+            pod install --repo-update
+          fi
+
+      - name: 列出可用 scheme（排错用）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          xcodebuild -list || true
+
+      - name: 识别 workspace 或 project
+        id: target
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v 'project.xcworkspace' | head -n1 || true)
+          PJ=$(ls -d *.xcodeproj 2>/dev/null | head -n1 || true)
+          if [ -n "$WS" ]; then
+            echo "flag=-workspace $WS" >> "$GITHUB_OUTPUT"
+            echo "使用 workspace: $WS"
+          elif [ -n "$PJ" ]; then
+            echo "flag=-project $PJ" >> "$GITHUB_OUTPUT"
+            echo "使用 project: $PJ"
+          else
+            echo "::error::工程目录下找不到 .xcworkspace / .xcodeproj，检查上传的 zip 结构和「工程目录」填写"
+            exit 1
+          fi
+
+      - name: 编译（未签名）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            ${{ steps.target.outputs.flag }} \
+            -scheme "${{ inputs.scheme }}" \
+            -configuration "${{ inputs.configuration }}" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS=""
+
+      - name: 打包成未签名 IPA
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          if [ -z "$APP" ]; then
+            echo "::error::没有找到 .app 产物"
+            exit 1
+          fi
+          NAME=$(basename "$APP" .app)
+          rm -rf out Payload
+          mkdir -p out Payload
+          cp -R "$APP" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload "out/${NAME}-unsigned.ipa"
+          ls -lh out
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-unsigned
+          path: ${{ inputs.project_dir }}/out/*.ipa
+          retention-days: 3
+          if-no-files-found: error
