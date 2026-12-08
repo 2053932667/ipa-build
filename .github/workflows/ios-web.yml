@@ -1,228 +1,155 @@
-#!/usr/bin/env bash
-# ============================================================
-# IPA 云编译站 —— 服务器端构建流程
-# 由 index.php 以 nohup 方式调用：worker.sh <job_id>
-# 流程：同步代码 → 推送 GitHub → 触发 Actions → 等编译 → 取回 IPA → 发布
-# ============================================================
+name: iOS 网页提交编译
 
-set -uo pipefail
+# 由服务器 worker.sh 通过 workflow_dispatch 触发，参数来自网页表单
+# 必须存在于仓库默认分支，worker.sh 会自动把它提交上去
+#
+# 支持三种工程形态：
+#   1. 已有 .xcworkspace / .xcodeproj（标准 Xcode 工程 / CocoaPods）
+#   2. 只有 project.yml（XcodeGen 工程，自动生成后再编译）
+#   3. 只有 Package.swift 的 SPM 库（本 workflow 不处理，需自行改造）
 
-ID="${1:?用法: worker.sh <job_id>}"
-BASE=/www/ios-ci
-JOB="$BASE/jobs/$ID"
-CONF="$BASE/config.env"
+on:
+  workflow_dispatch:
+    inputs:
+      project_dir:
+        description: '工程目录（相对仓库根，如 . 或 ios）'
+        required: true
+        default: '.'
+      scheme:
+        description: 'Scheme 名'
+        required: true
+      configuration:
+        description: 'Release 或 Debug'
+        required: true
+        default: 'Release'
+      ref_tag:
+        description: '任务标记（服务器传的 job id）'
+        required: false
+        default: ''
 
-[ -d "$JOB" ] || { echo "任务目录不存在: $JOB"; exit 1; }
-[ -f "$CONF" ] || { echo "缺少配置文件: $CONF（参考 config.env.example）"; exit 1; }
+# 每个任务用独立的 group（ref_tag 就是服务器端的 job id），互不取消。
+# 千万不要用 cancel-in-progress: true —— 网页连续提交两次时，第二次会把第一次正在编译的 run 取消，
+# 表现就是 conclusion=cancelled，且日志里没有 xcodebuild 输出。
+concurrency:
+  group: ios-web-${{ inputs.ref_tag }}
+  cancel-in-progress: false
 
-# shellcheck disable=SC1090
-source "$CONF"
+jobs:
+  build:
+    # 镜像名的可用性一直在变，用 latest 最省心。
+    # 若报 "The configuration 'macos-XX-...' is not supported"，依次换成：
+    #   macos-latest → macos-15 → macos-15-intel → macos-14
+    runs-on: macos-latest
+    timeout-minutes: 60
 
-WORKFLOW="${WORKFLOW:-ios-web.yml}"
-BRANCH="${BRANCH:-main}"
-FORCE_PUSH="${FORCE_PUSH:-0}"
-WORK="$BASE/work"
-OUT_ROOT="$BASE/out"
+    steps:
+      - uses: actions/checkout@v4
 
-log() { echo "[$(date '+%F %T')] $*"; }
+      - name: 打印工具链与参数
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos --show-sdk-version
+          echo "project_dir   : ${{ inputs.project_dir }}"
+          echo "scheme        : ${{ inputs.scheme }}"
+          echo "configuration : ${{ inputs.configuration }}"
+          echo "ref_tag       : ${{ inputs.ref_tag }}"
 
-jf() { jq -r --arg k "$1" '.[$k] // empty' "$JOB/job.json" 2>/dev/null; }
+      - name: 查看工程目录内容
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          ls -la
+          echo "--- 查找工程文件 ---"
+          ls -d *.xcodeproj *.xcworkspace project.yml Podfile Package.swift 2>/dev/null || echo "未发现工程描述文件"
 
-PROJECT_DIR=$(jf project_dir)
-SCHEME=$(jf scheme)
-CONFIGURATION=$(jf configuration)
-SRC=$(jf src)
+      - name: 生成 Xcode 工程（XcodeGen）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          if [ -f project.yml ] && [ -z "$(ls -d *.xcodeproj 2>/dev/null)" ]; then
+            echo "检测到 project.yml 且无 .xcodeproj，用 XcodeGen 生成"
+            if ! command -v xcodegen >/dev/null 2>&1; then
+              brew install xcodegen
+            fi
+            xcodegen --version
+            xcodegen generate
+          else
+            echo "无需生成（已有 .xcodeproj 或无 project.yml）"
+          fi
+          echo "--- 生成后 ---"
+          ls -d *.xcodeproj *.xcworkspace 2>/dev/null || true
 
-write_status() {  # $1=state $2=msg $3=url
-  jq -n --arg s "$1" --arg m "$2" --arg u "${3:-}" --arg t "$(date -Iseconds)" \
-     '{state:$s,msg:$m,url:$u,time:$t}' > "$JOB/status.json.tmp" \
-     && mv -f "$JOB/status.json.tmp" "$JOB/status.json"
-}
+      - name: 安装 CocoaPods 依赖
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          if [ -f Podfile ]; then
+            sudo gem install cocoapods --no-document
+            pod install --repo-update
+          fi
 
-fail() { write_status error "$1"; log "ERROR: $1"; exit 1; }
+      - name: 列出可用 scheme（排错用）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set +e
+          if [ -d "$(ls -d *.xcworkspace 2>/dev/null | grep -v project.xcworkspace | head -n1)" ]; then
+            xcodebuild -list -workspace "$(ls -d *.xcworkspace | grep -v project.xcworkspace | head -n1)"
+          else
+            xcodebuild -list -project "$(ls -d *.xcodeproj | head -n1)"
+          fi
+          exit 0
 
-api() {
-  curl -sS -H "Authorization: Bearer $GH_TOKEN" \
-       -H "Accept: application/vnd.github+json" \
-       -H "X-GitHub-Api-Version: 2022-11-28" "$@"
-}
+      - name: 识别 workspace 或 project
+        id: target
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v 'project.xcworkspace' | head -n1 || true)
+          PJ=$(ls -d *.xcodeproj 2>/dev/null | head -n1 || true)
+          if [ -n "$WS" ]; then
+            echo "flag=-workspace $WS" >> "$GITHUB_OUTPUT"
+            echo "使用 workspace: $WS"
+          elif [ -n "$PJ" ]; then
+            echo "flag=-project $PJ" >> "$GITHUB_OUTPUT"
+            echo "使用 project: $PJ"
+          else
+            echo "::error::工程目录下找不到 .xcworkspace / .xcodeproj，也没有可用的 project.yml"
+            exit 1
+          fi
 
-# 全局互斥：同时只跑一个任务，后来的排队（最多等 2 小时）
-exec 9>"$BASE/.worker.lock"
-if ! flock -w 7200 9; then
-  fail "排队超时，请稍后重试"
-fi
+      - name: 编译（未签名）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            ${{ steps.target.outputs.flag }} \
+            -scheme "${{ inputs.scheme }}" \
+            -configuration "${{ inputs.configuration }}" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS=""
 
-log "===== job $ID 开始 ====="
-log "project_dir=$PROJECT_DIR scheme=$SCHEME configuration=$CONFIGURATION"
+      - name: 打包成未签名 IPA
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          if [ -z "$APP" ]; then
+            echo "::error::没有找到 .app 产物，检查 Scheme 是否填对"
+            exit 1
+          fi
+          NAME=$(basename "$APP" .app)
+          rm -rf out Payload
+          mkdir -p out Payload
+          cp -R "$APP" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload "out/${NAME}-unsigned.ipa"
+          ls -lh out
 
-# ---------- 1. 同步代码 ----------
-write_status syncing "正在同步代码"
-cd "$WORK" || fail "工作区不存在：$WORK"
-
-# 前置检查：工作区必须可写，否则给出可执行的修复提示，而不是模糊的 cp 报错
-if [ ! -w . ]; then
-  fail "工作区不可写：$WORK（执行 chown -R www:www $WORK 后重试）"
-fi
-
-git fetch -q origin "$BRANCH" 2>/dev/null || log "fetch 失败，使用本地状态"
-git reset -q --hard "origin/$BRANCH" 2>/dev/null || true
-
-find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-
-# 逐个子项复制：cp -a 连“目标目录自身”的时间戳都会去写，非属主时会报
-# "preserving times for './.': Operation not permitted"，这里绕开这个操作
-COPY_FAIL=0
-while IFS= read -r -d '' item; do
-  cp -a "$item" "$PWD"/ || { COPY_FAIL=1; log "复制失败：$(basename "$item")"; }
-done < <(find "$SRC" -mindepth 1 -maxdepth 1 -print0)
-
-[ "$COPY_FAIL" -eq 0 ] || fail "复制上传文件到工作区失败（检查 $WORK 属主是否为 www）"
-log "代码已同步"
-
-# 上传包里没有 workflow 就自动补模板，用户不用手动加
-if [ ! -f ".github/workflows/$WORKFLOW" ]; then
-  mkdir -p .github/workflows
-  if [ -f "$BASE/templates/$WORKFLOW" ]; then
-    cp -f "$BASE/templates/$WORKFLOW" ".github/workflows/$WORKFLOW"
-    log "已插入 workflow 模板：$WORKFLOW"
-  else
-    fail "缺少模板：$BASE/templates/$WORKFLOW"
-  fi
-fi
-
-# 把最终要推送的 workflow 关键行打出来，方便判断"仓库里为什么还是旧版本"
-if [ -f ".github/workflows/$WORKFLOW" ]; then
-  log "workflow 将使用：$(grep -m1 -E '^\s*runs-on:' ".github/workflows/$WORKFLOW" | tr -s ' ' | sed 's/^ //')"
-  log "workflow 摘要：$(sha256sum ".github/workflows/$WORKFLOW" | cut -c1-12)"
-fi
-
-# 大文件拦截，避免 GitHub 拒绝 100MB 以上单文件
-BIG=$(find . -path ./.git -prune -o -type f -size +95M -print 2>/dev/null | head -n 5)
-if [ -n "$BIG" ]; then
-  log "警告：存在超过 95MB 的文件，GitHub 会拒绝推送："
-  echo "$BIG" | while read -r p; do log "  $p"; done
-  fail "请把大文件加入 .gitignore 或改用 Git LFS"
-fi
-
-# ---------- 2. 推送 ----------
-write_status pushing "正在推送到 GitHub"
-LAST_ID=$(api "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/runs?per_page=1" \
-          | jq -r '.workflow_runs[0].id // 0' 2>/dev/null || echo 0)
-
-git add -A
-if git diff --cached --quiet; then
-  log "内容与远端一致，无新提交"
-else
-  git -c user.name="web-upload" -c user.email="web-upload@localhost" \
-      commit -q -m "upload: $ID $(date '+%F %T')"
-fi
-
-PUSH_FLAGS=(-q)
-[ "$FORCE_PUSH" = "1" ] && PUSH_FLAGS+=(--force)
-
-PUSH_LOG="$JOB/push.log"
-if ! git push "${PUSH_FLAGS[@]}" \
-  "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:${BRANCH}" \
-  >"$PUSH_LOG" 2>&1; then
-
-  # 打日志前把 token 抹掉，避免泄露到页面和日志文件
-  sed -E 's#x-access-token:[^@]+@#x-access-token:***@#g' "$PUSH_LOG" | tail -n 20 \
-    | while IFS= read -r line; do log "  $line"; done
-
-  if grep -qE 'workflow.*scope|refusing to allow' "$PUSH_LOG"; then
-    fail "token 缺少 Workflows 权限：GitHub 对 .github/workflows 下的文件要求单独的 Workflows: Read and write 权限，去 token 设置里补上（立即生效，无需重新生成）"
-  elif grep -qE 'not found|Repository not found' "$PUSH_LOG"; then
-    fail "仓库 $REPO 对当前 token 不可见：fine-grained token 需要在 Repository access 里勾上这个仓库（仓库若晚于 token 创建，必须回来补勾）"
-  elif grep -qE '403|Permission to .* denied' "$PUSH_LOG"; then
-    fail "推送被拒（403）：token 缺少 Contents: Read and write 权限"
-  elif grep -qE 'could not read Username|Authentication failed|401' "$PUSH_LOG"; then
-    fail "认证失败：token 已失效或被重置，重新生成后更新 config.env 里的 GH_TOKEN"
-  fi
-  fail "推送到 GitHub 失败，详见上方 git 输出"
-fi
-log "推送完成"
-
-# ---------- 3. 触发 Actions ----------
-write_status waiting_actions "正在触发云端编译"
-
-PAYLOAD=$(jq -n --arg ref "$BRANCH" --arg pd "$PROJECT_DIR" --arg sc "$SCHEME" \
-  --arg cf "$CONFIGURATION" --arg tag "$ID" \
-  '{ref:$ref, inputs:{project_dir:$pd, scheme:$sc, configuration:$cf, ref_tag:$tag}}')
-
-DISPATCHED=0
-for i in $(seq 1 12); do
-  CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-    -H "Authorization: Bearer $GH_TOKEN" \
-    -H "Accept: application/vnd.github+json" \
-    -H "Content-Type: application/json" \
-    "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
-    -d "$PAYLOAD")
-  if [ "$CODE" = "204" ]; then DISPATCHED=1; break; fi
-  log "dispatch 返回 $CODE，5 秒后重试 ($i/12)"
-  sleep 5
-done
-[ "$DISPATCHED" -eq 1 ] || fail "触发 workflow 失败：检查 token 的 Actions 写权限，或确认 $WORKFLOW 已在 $BRANCH 分支"
-
-# 定位本次 run
-RUN_ID=""
-for _ in $(seq 1 60); do
-  sleep 5
-  NEW=$(api "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/runs?per_page=1" \
-        | jq -r '.workflow_runs[0].id // 0' 2>/dev/null || echo 0)
-  if [ "$NEW" != "0" ] && [ "$NEW" != "$LAST_ID" ]; then RUN_ID="$NEW"; break; fi
-done
-[ -n "$RUN_ID" ] || fail "没有发现新的 run，请到 GitHub Actions 页面确认"
-
-RUN_URL="https://github.com/$REPO/actions/runs/$RUN_ID"
-log "RUN_ID=$RUN_ID  $RUN_URL"
-write_status building "云端编译中，通常 8~12 分钟" "$RUN_URL"
-
-# ---------- 4. 等待完成 ----------
-DEADLINE=$(( $(date +%s) + 3600 ))
-while :; do
-  J=$(api "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID" 2>/dev/null || echo '{}')
-  ST=$(printf '%s' "$J" | jq -r '.status // "unknown"')
-  if [ "$ST" = "completed" ]; then
-    CO=$(printf '%s' "$J" | jq -r '.conclusion // ""')
-    break
-  fi
-  [ "$(date +%s)" -gt "$DEADLINE" ] && fail "等待编译超时（60 分钟）"
-  sleep 15
-done
-
-[ "$CO" = "success" ] || fail "编译失败（$CO），日志见 $RUN_URL"
-log "编译成功"
-
-# ---------- 5. 取回产物 ----------
-write_status downloading "正在取回 IPA"
-OUT="$OUT_ROOT/$RUN_ID"
-mkdir -p "$OUT"
-
-ART_URL=$(api "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/artifacts" \
-          | jq -r '.artifacts[] | select(.name | startswith("ipa")) | .archive_download_url' | head -n1)
-[ -n "$ART_URL" ] && [ "$ART_URL" != "null" ] || fail "编译成功但没有 ipa 产物"
-
-curl -sSL -H "Authorization: Bearer $GH_TOKEN" -o "$OUT/artifact.zip" "$ART_URL" \
-  || fail "下载产物失败"
-unzip -oq "$OUT/artifact.zip" -d "$OUT" || fail "解压产物失败"
-rm -f "$OUT/artifact.zip"
-
-IPA=$(find "$OUT" -name '*.ipa' | head -n1)
-[ -n "$IPA" ] || fail "产物里没有 .ipa"
-
-# ---------- 6. 发布 ----------
-mkdir -p "$IPA_DIR"
-STAMP=$(date '+%Y%m%d-%H%M')
-SAFE_SCHEME=$(printf '%s' "$SCHEME" | tr -c 'A-Za-z0-9._-' '_')
-NAME="${SAFE_SCHEME}-${STAMP}-${ID}.ipa"
-
-cp -f "$IPA" "$IPA_DIR/$NAME" || fail "复制 IPA 到 $IPA_DIR 失败（检查权限）"
-chmod 644 "$IPA_DIR/$NAME"
-ln -sfn "$NAME" "$IPA_DIR/latest.ipa"
-echo "$NAME" > "$JOB/ipa_name.txt"
-
-URL="${PUBLIC_URL%/}/ipa/$NAME"
-log "IPA 已发布：$URL"
-write_status done "编译完成" "$URL"
-log "===== job $ID 结束 ====="
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-unsigned
+          path: ${{ inputs.project_dir }}/out/*.ipa
+          retention-days: 3
+          if-no-files-found: error
