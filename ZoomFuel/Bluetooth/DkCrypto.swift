@@ -84,12 +84,32 @@ enum DkCrypto {
         all["nonce"] = hexNonce(16)
         let joined = all.keys.sorted().compactMap { all[$0] }.joined()
         guard let digest = sha256(Data(joined.utf8)) else { return nil }
-        var error: Unmanaged<CFError>?
-        guard let raw = SecKeyCreateSignature(privateKey, .rsaSignatureRaw, digest as CFData, &error) else {
-            return nil
-        }
-        all["privateKeySign"] = (raw as Data).base64EncodedString()
+        guard let sig = signNoneWithRsa(digest, key: privateKey) else { return nil }
+        all["privateKeySign"] = sig.base64EncodedString()
         return all
+    }
+
+    /// Java 的 Signature("NONEwithRSA")：对「摘要本身」做 PKCS#1 v1.5 签名，
+    /// 即待签块 = 00 01 FF...FF 00 || digest（**不带 DigestInfo 前缀**）。
+    /// Apple 的 .rsaSignatureRaw 不做 padding，所以这里必须先自己拼好完整的 EMSA 块；
+    /// 之前直接把 32 字节摘要喂进去，服务端解出来只有裸摘要，就会报「私钥签名解密失败」。
+    static func signNoneWithRsa(_ digest: Data, key: SecKey) -> Data? {
+        let k = SecKeyGetBlockSize(key)
+        guard k > digest.count + 11 else { return nil }
+        var block = Data([0x00, 0x01])
+        block.append(Data(repeating: 0xFF, count: k - digest.count - 3))
+        block.append(0x00)
+        block.append(digest)
+        var error: Unmanaged<CFError>?
+        if let sig = SecKeyCreateSignature(key, .rsaSignatureRaw, block as CFData, &error) {
+            return sig as Data
+        }
+        // 兜底：万一环境不接受裸 RSA，退到标准 PKCS#1 v1.5 + SHA-256 DigestInfo
+        var fallback: Unmanaged<CFError>?
+        if let sig = SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15SHA256, digest as CFData, &fallback) {
+            return sig as Data
+        }
+        return nil
     }
 
     /// APK 的 compactJson：key 排序、值全部是字符串、紧凑无空格

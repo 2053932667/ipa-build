@@ -40,6 +40,7 @@ final class BleControl: ObservableObject {
     private var material: DkKeyMaterial?
     private var pendingRke: Int?
     private var authTimer: Task<Void, Never>?
+    private var provisioning = false
 
     private let peerKey = "zoom.ble.peerid"
 
@@ -175,6 +176,10 @@ final class BleControl: ObservableObject {
         }
         busy = true
         defer { busy = false }
+        // 连点会并发下载：第二次注册会拿到新的 publicKeyId，还可能把第一次的记录顶掉
+        if provisioning { return "钥匙正在下载中，请稍等" }
+        provisioning = true
+        defer { provisioning = false }
         appendLog("开始下载数字钥匙…")
         do {
             let stored = try await DkProvisioner().provision(token: token, carId: carId, userId: userId)
