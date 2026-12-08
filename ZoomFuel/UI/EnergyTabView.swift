@@ -306,8 +306,8 @@ struct ChargeScheduleView: View {
         guard !loaded else { return }
         loaded = true
         guard let t = task else { return }
-        if let h = Self.hour(of: t.str("timeHour") ?? t.str("startTime")) { startHour = h }
-        if let h = Self.hour(of: t.str("endTimeHour") ?? t.str("stopTime")) {
+        if let h = Self.hour(of: t.str("timeHour") ?? t.str("startTime") ?? "") { startHour = h }
+        if let h = Self.hour(of: t.str("endTimeHour") ?? t.str("stopTime") ?? "") {
             endHour = h
             useEnd = true
         }
