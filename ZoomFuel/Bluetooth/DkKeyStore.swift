@@ -141,10 +141,21 @@ final class DkKeyStore {
         return SecKeyCopyPublicKey(priv)
     }
 
-    /// X.509 SubjectPublicKeyInfo 的 base64（服务端 register 要的就是这个）
-    func publicKeyBase64() -> String? {
+    /// X.509 SubjectPublicKeyInfo 原始字节（APK 的 publicKeyBytes 就是它）
+    func publicKeySPKI() -> Data? {
         guard let pub = publicKey(),
               let raw = SecKeyCopyExternalRepresentation(pub, nil) else { return nil }
-        return DkCrypto.spki(fromPKCS1: raw as Data)?.base64EncodedString()
+        return DkCrypto.spki(fromPKCS1: raw as Data)
+    }
+
+    /// SubjectPublicKeyInfo 的 base64（服务端 register 要的就是这个，带 PEM 头尾也能识别）
+    func publicKeyBase64() -> String? {
+        publicKeySPKI()?.base64EncodedString()
+    }
+
+    /// APK 的 publicKeyFingerprint：md5(SPKI)[8..24]
+    func publicKeyFingerprint() -> String? {
+        guard let spki = publicKeySPKI() else { return nil }
+        return DkCrypto.publicKeyFingerprint(spki)
     }
 }
