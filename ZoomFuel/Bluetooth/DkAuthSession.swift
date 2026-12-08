@@ -1,0 +1,330 @@
+import Foundation
+import CommonCrypto
+
+/// 数字钥匙材料。字段与 APK 的 DkKeyMaterial 一一对应：
+/// cardSeidHex = 本机 DK 设备号（md5(android_id|net.neet.zoom)），cardId = cardInfo 前 16 字节，
+/// cardInfo = 服务端下发的整段明文，dKey = 16 字节会话根密钥。
+struct DkKeyMaterial {
+    var cardSeidHex: String
+    var cardId: Data
+    var cardInfo: Data
+    var dKey: Data
+
+    var valid: Bool {
+        !cardSeidHex.isEmpty && cardId.count == 16 && !cardInfo.isEmpty && dKey.count == 16
+    }
+}
+
+enum DkEvent {
+    case authSuccess
+    case authFailure(String)
+    /// RKE 回执：0 成功；其余见 APK（4 钥匙过期 / 7 黑名单 / 104 车端拒绝）
+    case rkeResult(Int)
+}
+
+struct DkReaction {
+    var writes: [Data] = []
+    var events: [DkEvent] = []
+    /// false 表示这一帧不需要任何回应（APK 里 DkReaction(x, null, 3) 那类）
+    var handled: Bool = true
+}
+
+/// 密钥认证会话，逐行对照 apk 的 DkAuthSession.java：
+/// 车端下发 GPD(80CA0000) → 回 77 证书块；车端下发 AUTH(80800000) → 回 SHA256(9F37) 密文；
+/// 之后所有指令走加密帧（AES-CBC/NoPadding，sessionKey/sessionIv 由 dKey 派生）。
+final class DkAuthSession {
+    private let material: DkKeyMaterial
+    private var mtu: Int
+
+    // 状态：0 空闲 / 2 已回 GPD / 3 已回 AUTH / 4 安全通道就绪
+    private(set) var state = 0
+    private var sessionKey: Data?
+    private var sessionIv: Data?
+    private var readerRnd: Data?
+    private var cardRnd: Data?
+    private var cardAtc = 0
+    private var rkeCounter = 0
+    private var multi: [Data] = []
+
+    private static let gpdType = "80CA0000"
+    private static let authType = "80800000"
+    private static let rkeRequest = "61"
+    private static let rkeResponse = "71"
+    private static let statusOK = "9000"
+
+    init(material: DkKeyMaterial, mtu: Int) {
+        self.material = material
+        self.mtu = mtu
+    }
+
+    func updateMtu(_ value: Int) {
+        mtu = max(value, 20)
+    }
+
+    var ready: Bool { state == 4 }
+
+    // MARK: - 收帧
+
+    func onData(_ raw: Data) -> DkReaction {
+        guard let head = DkFrame.parse(raw) else { return DkReaction(handled: false) }
+
+        // 分包重组
+        if head.subpackage == DkFrame.subStart || head.subpackage == DkFrame.subCenter {
+            multi.append(head.body)
+            return DkReaction(handled: false)
+        }
+        var body = head.body
+        if head.subpackage == DkFrame.subEnd {
+            if Int(head.fsn) != multi.count {
+                multi.removeAll()
+                return DkReaction(writes: plainWrites(1, 1, DkFrame.status(20)), handled: true)
+            }
+            multi.append(head.body)
+            body = multi.reduce(Data()) { $0 + $1 }
+            multi.removeAll()
+        }
+
+        // 加密帧只有认证阶段之后才合法
+        if head.encrypt == DkFrame.encYes {
+            guard state == 3 || state == 4 else {
+                multi.removeAll()
+                return DkReaction(writes: plainWrites(1, 1, DkFrame.status(8)), handled: true)
+            }
+            guard let plain = decrypt(body) else {
+                return DkReaction(handled: false)
+            }
+            body = plain
+        }
+
+        guard body.count >= 2 else { return DkReaction(handled: false) }
+        let messageId = Int([UInt8](body)[0])
+        let commandId = Int([UInt8](body)[1])
+        let payload = body.subdata(in: 2..<body.count)
+
+        switch messageId {
+        case 1:
+            return handleAuth(direction: head.direction, messageId: messageId, commandId: commandId, payload: payload)
+        case 2:
+            return handleCommand(direction: head.direction, payload: payload)
+        case 3:
+            return handleNotification(messageId: messageId, commandId: commandId, payload: payload)
+        default:
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(2)), handled: true)
+        }
+    }
+
+    // MARK: - 认证
+
+    private func handleAuth(direction: UInt8, messageId: Int, commandId: Int, payload: Data) -> DkReaction {
+        // 只处理车端请求（direction=0x10）
+        if direction == DkFrame.dirResponse { return DkReaction(handled: false) }
+        guard commandId == 1 else {
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(3)), handled: true)
+        }
+        let bytes = [UInt8](payload)
+        guard bytes.count >= 2, bytes[0] == 1 else {
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(6)), handled: true)
+        }
+        let total = Int(bytes[1]) + 2
+        guard bytes.count >= total else {
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(7)), handled: true)
+        }
+        let apdu = payload.subdata(in: 2..<total)
+
+        if state == 0 {
+            guard let reply = gpdReply(apdu) else {
+                state = 0
+                return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(7)),
+                                  events: [.authFailure("钥匙鉴权失败（GPD）")], handled: true)
+            }
+            state = 2
+            return DkReaction(writes: plainWrites(messageId, commandId, reply), handled: true)
+        }
+        if state == 2 {
+            guard let reply = authReply(apdu) else {
+                state = 0
+                return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(7)),
+                                  events: [.authFailure("钥匙鉴权失败（AUTH）")], handled: true)
+            }
+            state = 3
+            return DkReaction(writes: plainWrites(messageId, commandId, reply), handled: true)
+        }
+        return DkReaction(handled: false)
+    }
+
+    private func apduValue(_ apdu: Data, type: String) -> Data? {
+        guard let t = DkHex.data(type), apdu.count > t.count else { return nil }
+        let bytes = [UInt8](apdu)
+        let tb = [UInt8](t)
+        guard Array(bytes[0..<tb.count]) == tb else { return nil }
+        let len = Int(bytes[tb.count])
+        let start = tb.count + 1
+        guard start + len <= apdu.count else { return nil }
+        return apdu.subdata(in: start..<(start + len))
+    }
+
+    private func gpdReply(_ apdu: Data) -> Data? {
+        guard let v = apduValue(apdu, type: Self.gpdType),
+              let inner = DkFrame.parseTlv("9F1E", v),
+              let rnd = DkFrame.parseTlv("9F37", inner.1),
+              let terminal = DkFrame.parseTlv("9F0C", rnd.1) else { return nil }
+        let readerRnd = rnd.0
+        let terminalRnd = terminal.0
+        self.readerRnd = readerRnd
+
+        var cardRndBytes = [UInt8](repeating: 0, count: 8)
+        _ = SecRandomCopyBytes(kSecRandomDefault, 8, &cardRndBytes)
+        let cardRnd = Data(cardRndBytes)
+        self.cardRnd = cardRnd
+
+        // sessionKey = AES(dKey, iv=9F0C, pad(readerRnd||cardRnd||9F0C)) 的末 16 字节
+        let seed = DkFrame.pad(readerRnd + cardRnd + terminalRnd)
+        guard let cipher = DkAes.cbc(seed, key: material.dKey, iv: keyIV(terminalRnd), encrypt: true),
+              cipher.count >= 16 else { return nil }
+        let sk = cipher.suffix(16)
+        sessionKey = Data(sk)
+        sessionIv = readerRnd + cardRnd
+
+        cardAtc += 1
+        guard let key = sessionKey, let iv = sessionIv else { return nil }
+
+        var inner77 = Data()
+        inner77.append(DkFrame.tlv("5A", DkHex.data(material.cardSeidHex) ?? Data()))
+        inner77.append(DkFrame.tlv("9F3B", material.cardId))
+        inner77.append(DkFrame.tlv("9F3E", cardRnd))
+        inner77.append(DkFrame.tlv("9F05", material.cardInfo))
+        var tag73Plain = Data()
+        tag73Plain.append(DkFrame.tlv("9F36", DkFrame.intBytes(cardAtc, 4)))
+        tag73Plain.append(DkFrame.tlv("9F37", readerRnd))
+        if let tag73 = DkAes.cbc(DkFrame.pad(tag73Plain), key: key, iv: iv, encrypt: true) {
+            inner77.append(DkFrame.tlv("73", tag73))
+        } else {
+            return nil
+        }
+
+        var data = DkFrame.tlv("77", inner77)
+        data.append(contentsOf: DkHex.data(Self.statusOK) ?? Data())
+        return responsePayload(data)
+    }
+
+    private func authReply(_ apdu: Data) -> Data? {
+        guard let v = apduValue(apdu, type: Self.authType),
+              let key = sessionKey, let iv = sessionIv, let readerRnd = readerRnd else { return nil }
+        // 车端把 77 块整段加密回来，先解密再校验 ATC / cardRnd
+        guard let plain = DkAes.cbc(v, key: key, iv: iv, encrypt: false),
+              let tag77 = DkFrame.parseTlv("77", plain),
+              let atc = DkFrame.parseTlv("9F36", tag77.0),
+              let rnd = DkFrame.parseTlv("9F3E", atc.1) else { return nil }
+        guard atc.0 == DkFrame.intBytes(cardAtc, 4) else { return nil }
+        guard rnd.0 == (cardRnd ?? Data()) else { return nil }
+
+        // 摘要 = SHA256(tlv("9F37", readerRnd))，再 AES 加密
+        let digestInput = DkFrame.tlv("9F37", readerRnd)
+        var digest = [UInt8](repeating: 0, count: 32)
+        digestInput.withUnsafeBytes { buf in
+            _ = CC_SHA256(buf.baseAddress, CC_LONG(digestInput.count), &digest)
+        }
+        guard let enc = DkAes.cbc(DkFrame.pad(Data(digest)), key: key, iv: iv, encrypt: true) else { return nil }
+
+        var data = DkFrame.tlv("77", enc)
+        data.append(contentsOf: DkHex.data(Self.statusOK) ?? Data())
+        return responsePayload(data)
+    }
+
+    // MARK: - 指令
+
+    /// 发一条 RKE。code 见 RkeCodes（如 unlockCar=16908544）
+    func rkeWrites(code: Int64) -> [Data] {
+        rkeCounter += 1
+        var body = Data([2, 3])
+        var inner = DkFrame.tlv("01", DkFrame.intBytes(rkeCounter, 4))
+        inner.append(DkFrame.tlv("02", DkFrame.intBytes(Int(code), 4)))
+        body.append(DkFrame.tlv(Self.rkeRequest, inner))
+        return encryptedWrites(body)
+    }
+
+    private func handleCommand(direction: UInt8, payload: Data) -> DkReaction {
+        guard direction == DkFrame.dirResponse else { return DkReaction(handled: false) }
+        let bytes = [UInt8](payload)
+        guard bytes.count >= 4, bytes[3] == 1 else { return DkReaction(handled: false) }
+        guard let st = DkFrame.parseTlv("00", payload),
+              let blob = DkFrame.parseTlv("01", st.1) else { return DkReaction(handled: false) }
+        let value = blob.0
+        guard let tag71 = DkFrame.parseTlv(Self.rkeResponse, value) else {
+            return DkReaction(handled: false)
+        }
+        guard let t01 = DkFrame.parseTlv("01", tag71.0),
+              let t02 = DkFrame.parseTlv("02", t01.1),
+              let t03 = DkFrame.parseTlv("03", t02.1) else {
+            return DkReaction(events: [.rkeResult(105)], handled: true)
+        }
+        let result = t03.0
+        let rb = [UInt8](result)
+        guard !rb.isEmpty else { return DkReaction(events: [.rkeResult(105)], handled: true) }
+        if rb[0] != 6 {
+            let code = rb.count > 3 ? Int(rb[3]) : 0
+            return DkReaction(events: [.rkeResult(code)], handled: true)
+        }
+        // 车端仍在执行（0x06 且第 6 字节为 0）：等下一帧，不当作失败
+        let pending = rb.count > 6 ? rb[6] : 0
+        if pending != 0 {
+            return DkReaction(events: [.rkeResult(104)], handled: true)
+        }
+        return DkReaction(handled: false)
+    }
+
+    private func handleNotification(messageId: Int, commandId: Int, payload: Data) -> DkReaction {
+        guard !payload.isEmpty else { return DkReaction(handled: false) }
+        // 3/3 只是心跳应答
+        if commandId == 3 {
+            return DkReaction(writes: encryptedWrites(Data([3, 3]) + DkFrame.status(0)), handled: true)
+        }
+        guard commandId == 2 else {
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(3)), handled: true)
+        }
+        guard [UInt8](payload)[0] == 2,
+              let st = DkFrame.parseTlv("02", payload) else { return DkReaction(handled: false) }
+        let bytes = [UInt8](st.0)
+        if !bytes.isEmpty, bytes[0] != 0 {
+            state = 0
+            let code = bytes.count > 1 ? Int(bytes[1]) : 0
+            let reason = code == 4 ? "钥匙已过期" : (code == 7 ? "钥匙已被加入黑名单" : "安全通道建立失败")
+            return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(8)),
+                              events: [.authFailure(reason)], handled: true)
+        }
+        state = 4
+        return DkReaction(writes: encryptedWrites(Data([UInt8(messageId), UInt8(commandId)]) + DkFrame.status(0)),
+                          events: [.authSuccess], handled: true)
+    }
+
+    // MARK: - 组帧
+
+    private func responsePayload(_ data: Data) -> Data {
+        DkFrame.status(0) + DkFrame.tlv("01", data)
+    }
+
+    private func plainWrites(_ messageId: Int, _ commandId: Int, _ payload: Data) -> [Data] {
+        let body = Data([UInt8(messageId), UInt8(commandId)]) + payload
+        return DkFrame.split(body, direction: DkFrame.dirResponse, encrypt: DkFrame.encNo, mtu: mtu)
+    }
+
+    private func encryptedWrites(_ body: Data) -> [Data] {
+        guard let key = sessionKey, let iv = sessionIv,
+              let enc = DkAes.cbc(DkFrame.pad(body), key: key, iv: iv, encrypt: true) else { return [] }
+        // 指令帧（messageId=2）带 direction=REQUEST，其它帧 direction=0
+        let direction: UInt8 = body.first == 2 ? DkFrame.dirRequest : DkFrame.dirResponse
+        return DkFrame.split(enc, direction: direction, encrypt: DkFrame.encYes, mtu: mtu)
+    }
+
+    private func decrypt(_ data: Data) -> Data? {
+        guard let key = sessionKey, let iv = sessionIv else { return nil }
+        return DkAes.cbc(data, key: key, iv: iv, encrypt: false)
+    }
+
+    /// 9F0C 不足 16 字节时右侧补零当 IV（BCL/gm 系列车型的终端随机数可能只有 8 字节）
+    private func keyIV(_ raw: Data) -> Data {
+        if raw.count == 16 { return raw }
+        if raw.count > 16 { return Data(raw.prefix(16)) }
+        return raw + Data(repeating: 0, count: 16 - raw.count)
+    }
+}

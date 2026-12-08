@@ -45,6 +45,7 @@ struct ControlAllView: View {
                 windowCard
                 shadeTrunkSection
                 findCard
+                BlePanel().environmentObject(state)
                 moreCard
                 Spacer(minLength: asTab ? 96 : 24)
             }

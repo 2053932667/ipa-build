@@ -54,6 +54,10 @@ final class AppState: ObservableObject {
     @Published var trips: [Trip] = []
 
     let bag = TokenBag()
+    /// 近场蓝牙（数字钥匙）。页面通过它读连接/认证状态
+    let ble = BleControl.shared
+    /// 云端指令优先走路边蓝牙（连接并认证成功后才有意义）
+    @Published var blePreferred = false
     let community = CommunityService()
     private let auth = AuthService()
     private let vehicleSvc = VehicleService()
@@ -357,6 +361,29 @@ final class AppState: ObservableObject {
         "SkyWindowLiftUp", "CloseDormer", "SunshadeOpen", "SunshadeClose",
     ]
 
+    // MARK: - 蓝牙控车
+
+    /// 走近场蓝牙通道发一条 RKE。成功同样触发一次车况刷新。
+    func blePerform(_ bleName: String, label: String) async {
+        guard creds.hasCar else {
+            show("请先登录并同步车辆", ok: false)
+            return
+        }
+        if ble.busy {
+            show("上一条蓝牙指令还在执行", ok: false)
+            return
+        }
+        let r = await ble.send(bleName,
+                               token: creds.carToken,
+                               carId: creds.carId,
+                               userId: creds.userId)
+        show(r.1, ok: r.0)
+        if r.0 {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            await refreshVehicle()
+        }
+    }
+
     func isRunning(_ cloud: String) -> Bool { runningCloud == cloud }
 
     func label(of cloud: String) -> String {
@@ -375,6 +402,12 @@ final class AppState: ObservableObject {
         }
         if ControlCommand.unsupported.contains(cloud) {
             show("该车型不支持此指令（实测车端不回执）", ok: false)
+            return nil
+        }
+        // 优先蓝牙：已连上并完成钥匙认证、且这条指令有蓝牙码，就走近场通道
+        if blePreferred, ble.ready,
+           let name = ControlCommand.all.first(where: { $0.cloud == cloud })?.ble {
+            await blePerform(name, label: label(of: cloud))
             return nil
         }
         // 防重复点击：上一条还没回来就再点，直接拦掉，不发给服务端
