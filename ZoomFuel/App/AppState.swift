@@ -373,7 +373,7 @@ final class AppState: ObservableObject {
             show("上一条蓝牙指令还在执行", ok: false)
             return
         }
-        let r = await ble.send(bleName,
+        let r = await ble.send(bleName: bleName,
                                token: creds.carToken,
                                carId: creds.carId,
                                userId: creds.userId)

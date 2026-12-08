@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import CommonCrypto
 
 /// 数字钥匙材料。字段与 APK 的 DkKeyMaterial 一一对应：

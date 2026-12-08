@@ -38,8 +38,7 @@ final class BleControl: ObservableObject {
     private let link = BleKeyLink()
     private var session: DkAuthSession?
     private var material: DkKeyMaterial?
-    private var authWaiters: [CheckedContinuation<Bool, Never>] = []
-    private var rkeWaiter: CheckedContinuation<Int?, Never>?
+    private var pendingRke: Int?
     private var authTimer: Task<Void, Never>?
 
     private let peerKey = "zoom.ble.peerid"
@@ -148,13 +147,11 @@ final class BleControl: ObservableObject {
                 authText = "钥匙认证成功，可用蓝牙控车"
                 appendLog("认证成功（安全通道已建立）")
                 authTimer?.cancel()
-                resumeAuthWaiters(true)
             case .authFailure(let reason):
                 ready = false
                 authText = "认证失败：\(reason)"
                 appendLog("认证失败：\(reason)")
                 authTimer?.cancel()
-                resumeAuthWaiters(false)
             case .rkeResult(let code):
                 appendLog("RKE 回执 code=\(code)")
                 finishRke(code)
@@ -162,16 +159,8 @@ final class BleControl: ObservableObject {
         }
     }
 
-    private func resumeAuthWaiters(_ ok: Bool) {
-        let list = authWaiters
-        authWaiters.removeAll()
-        list.forEach { $0.resume(returning: ok) }
-    }
-
     private func finishRke(_ code: Int) {
-        guard let w = rkeWaiter else { return }
-        rkeWaiter = nil
-        w.resume(returning: code)
+        pendingRke = code
     }
 
     // MARK: - 钥匙准备
@@ -264,15 +253,16 @@ final class BleControl: ObservableObject {
     }
 
     private func waitRke(seconds: Double) async -> Int? {
-        await withCheckedContinuation { (cont: CheckedContinuation<Int?, Never>) in
-            rkeWaiter = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                guard let self, self.rkeWaiter != nil else { return }
-                self.rkeWaiter = nil
-                cont.resume(returning: nil)
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if let r = pendingRke {
+                pendingRke = nil
+                return r
             }
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        pendingRke = nil
+        return nil
     }
 
     // MARK: - 日志

@@ -60,7 +60,7 @@ final class BleKeyLink: NSObject {
     private(set) var state: LinkState = .idle
 
     var maxWriteLength: Int {
-        guard let p = peripheral, let c = writeChar else { return 20 }
+        guard let p = peripheral, writeChar != nil else { return 20 }
         return max(20, p.maximumWriteValueLength(for: writeType == .withResponse ? .withResponse : .withoutResponse))
     }
 
@@ -239,7 +239,7 @@ extension BleKeyLink: CBPeripheralDelegate {
         if let error {
             emit(.failed("订阅通知失败：\(error.localizedDescription)"))
         } else {
-            log("通知已开通 \(DkHex.string(Data(characteristic.value ?? Data())) )")
+            log("通知已开通")
             emit(.connected)
         }
     }
