@@ -77,39 +77,48 @@ enum DkCrypto {
         return String(out.prefix(chars))
     }
 
-    /// APK 的 signedParams：按 key 排序后把所有 value 直接拼起来（含 nonce），
-    /// SHA-256 摘要后用 NONEwithRSA 签，得到 privateKeySign（base64）。
-    static func signedParams(_ params: [String: String], privateKey: SecKey) -> [String: String]? {
+    /// SHA-256 的 DigestInfo 前缀（即 Java "SHA256withRSA" 往签名块里塞的那段 DER）
+    static let sha256InfoPrefix = Data([
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+    ])
+
+    /// APK 的 signedParams：按 key 排序后把所有 value 直接拼起来（含 nonce），SHA-256 后签名。
+    /// mode 决定「签什么」，服务端对同一段数据有两种常见校验口径，靠变体重试兜住：
+    /// 0 = 裸摘要（NONEwithRSA，APK 的口径）  1 = 摘要带 DigestInfo（SHA256withRSA）
+    /// 2 = 对签名参数的紧凑 JSON 取 SHA-256（裸） 3 = 同上但带 DigestInfo
+    static func signedParams(_ params: [String: String], privateKey: SecKey, mode: Int = 0) -> [String: String]? {
         var all = params
         all["nonce"] = hexNonce(16)
         let joined = all.keys.sorted().compactMap { all[$0] }.joined()
-        guard let digest = sha256(Data(joined.utf8)) else { return nil }
-        guard let sig = signNoneWithRsa(digest, key: privateKey) else { return nil }
+        var payload: Data
+        if mode == 2 || mode == 3 {
+            guard let d = sha256(Data(compactJson(all).utf8)) else { return nil }
+            payload = d
+        } else {
+            guard let d = sha256(Data(joined.utf8)) else { return nil }
+            payload = d
+        }
+        if mode == 1 || mode == 3 { payload = sha256InfoPrefix + payload }
+        guard let sig = signPkcs1(payload, key: privateKey) else { return nil }
         all["privateKeySign"] = sig.base64EncodedString()
         return all
     }
 
-    /// Java 的 Signature("NONEwithRSA")：对「摘要本身」做 PKCS#1 v1.5 签名，
-    /// 即待签块 = 00 01 FF...FF 00 || digest（**不带 DigestInfo 前缀**）。
-    /// Apple 的 .rsaSignatureRaw 不做 padding，所以这里必须先自己拼好完整的 EMSA 块；
-    /// 之前直接把 32 字节摘要喂进去，服务端解出来只有裸摘要，就会报「私钥签名解密失败」。
-    static func signNoneWithRsa(_ digest: Data, key: SecKey) -> Data? {
+    /// PKCS#1 v1.5 签名：待签块 = 00 01 FF...FF 00 || payload，再做裸 RSA。
+    /// Apple 的 .rsaSignatureRaw 不做 padding，所以必须自己拼完整块。
+    static func signPkcs1(_ payload: Data, key: SecKey) -> Data? {
         let k = SecKeyGetBlockSize(key)
-        guard k > digest.count + 11 else { return nil }
+        guard k > payload.count + 11 else { return nil }
         var block = Data([0x00, 0x01])
-        block.append(Data(repeating: 0xFF, count: k - digest.count - 3))
+        block.append(Data(repeating: 0xFF, count: k - payload.count - 3))
         block.append(0x00)
-        block.append(digest)
+        block.append(payload)
         var error: Unmanaged<CFError>?
-        if let sig = SecKeyCreateSignature(key, .rsaSignatureRaw, block as CFData, &error) {
-            return sig as Data
+        guard let sig = SecKeyCreateSignature(key, .rsaSignatureRaw, block as CFData, &error) else {
+            return nil
         }
-        // 兜底：万一环境不接受裸 RSA，退到标准 PKCS#1 v1.5 + SHA-256 DigestInfo
-        var fallback: Unmanaged<CFError>?
-        if let sig = SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15SHA256, digest as CFData, &fallback) {
-            return sig as Data
-        }
-        return nil
+        return sig as Data
     }
 
     /// APK 的 compactJson：key 排序、值全部是字符串、紧凑无空格

@@ -563,7 +563,7 @@ struct SettingsView: View {
     @State private var showLogout = false
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r16 · 1213 ble-dk-pkcs1"
+    static let buildTag = "r17 · 1213 ble-dk-signv"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

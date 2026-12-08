@@ -183,7 +183,8 @@ final class BleControl: ObservableObject {
         appendLog("开始下载数字钥匙…")
         do {
             let stored = try await DkProvisioner().provision(token: token, carId: carId, userId: userId)
-            appendLog("钥匙下载成功 mac=\(stored.mac) keyId=\(stored.keyId)")
+            let signMode = UserDefaults.standard.integer(forKey: "zoom.ble.signmode")
+            appendLog("钥匙下载成功 mac=\(stored.mac) keyId=\(stored.keyId) 签名口径=v\(signMode)")
             keyMac = stored.mac
             material = DkKeyStore.shared.material(carId: carId)
             offlineLeft = DkKeyStore.shared.offlineLeft

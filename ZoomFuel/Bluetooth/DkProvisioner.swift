@@ -58,20 +58,24 @@ struct DkProvisioner {
             throw Failure(message: "云端没有可下载的数字钥匙记录（先在官方 App 激活数字钥匙，并确认它分享给了这个账号）")
         }
 
-        // 4) 下载；若服务端说验签不过，清掉缓存的 publicKeyId 重新注册再试一次（APK isSignError 分支）
-        do {
-            return try await download(token: token, carId: carId, userId: userId,
-                                      publicKeyId: publicKeyId, recordId: recordId,
-                                      serverKey: serverKey, priv: priv)
-        } catch let err as Failure where err.message.contains("验签") || err.message.contains("签名不正确") {
-            UserDefaults.standard.removeObject(forKey: cacheKey)
-            let newId = try await register(token: token, userId: userId, publicKey: pubBase64,
-                                           deviceId: deviceId, serverKey: serverKey,
-                                           priv: priv, cacheKey: cacheKey)
-            return try await download(token: token, carId: carId, userId: userId,
-                                      publicKeyId: newId, recordId: recordId,
-                                      serverKey: serverKey, priv: priv)
+        // 4) 下载。验签口径按变体重试：v0 裸摘要（APK 的 NONEwithRSA）→ v1 摘要带 DigestInfo
+        //    （服务端若用 SHA256withRSA 校验）→ v2 对签名参数的紧凑 JSON 取摘要
+        var lastError = Failure(message: "数字钥匙下载失败")
+        var tried: [String] = []
+        for mode in 0...3 {
+            do {
+                let stored = try await download(token: token, carId: carId, userId: userId,
+                                                publicKeyId: publicKeyId, recordId: recordId,
+                                                serverKey: serverKey, priv: priv, signMode: mode)
+                UserDefaults.standard.set(mode, forKey: "zoom.ble.signmode")
+                return stored
+            } catch let err as Failure {
+                lastError = err
+                tried.append("v\(mode)")
+                guard err.message.contains("验签") || err.message.contains("签名") else { throw err }
+            }
         }
+        throw Failure(message: "\(lastError.message)（已尝试签名变体 \(tried.joined(separator: "/"))）")
     }
 
     // MARK: - 四个 DK 接口
@@ -121,7 +125,8 @@ struct DkProvisioner {
     }
 
     private func download(token: String, carId: String, userId: String, publicKeyId: String,
-                          recordId: String, serverKey: SecKey, priv: SecKey) async throws -> DkKeyStore.Stored {
+                          recordId: String, serverKey: SecKey, priv: SecKey,
+                          signMode: Int) async throws -> DkKeyStore.Stored {
         let params: [String: String] = [
             "userId": userId,
             "publicKeyId": publicKeyId,
@@ -129,7 +134,8 @@ struct DkProvisioner {
             "protocolType": "1",
         ]
         let resp = try await postDk("/app-third/api/dk/key/download-share-key", token: token,
-                                    serverKey: serverKey, params: params, priv: priv)
+                                    serverKey: serverKey, params: params, priv: priv,
+                                    signMode: signMode)
         let d = unwrap(resp)
         var mac = d.str("bleMac") ?? d.str("mac") ?? d.str("macAddress") ?? d.str("bluetoothMac") ?? ""
         if mac.isEmpty {
@@ -159,9 +165,10 @@ struct DkProvisioner {
 
     /// APK postDk：只发 token + s；s 是 RSA 加密后的签名参数 JSON
     private func postDk(_ path: String, token: String, serverKey: SecKey,
-                        params: [String: String], priv: SecKey) async throws -> JSONObject {
-        guard let signed = DkCrypto.signedParams(params, privateKey: priv) else {
-            throw Failure(message: "参数签名失败（NONEwithRSA）")
+                        params: [String: String], priv: SecKey,
+                        signMode: Int = 0) async throws -> JSONObject {
+        guard let signed = DkCrypto.signedParams(params, privateKey: priv, mode: signMode) else {
+            throw Failure(message: "参数签名失败（变体 v\(signMode)）")
         }
         let json = DkCrypto.compactJson(signed)
         guard let s = DkCrypto.encryptPkcs1(json, key: serverKey) else {
