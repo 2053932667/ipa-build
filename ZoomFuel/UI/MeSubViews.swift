@@ -563,7 +563,7 @@ struct SettingsView: View {
     @State private var showLogout = false
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r20 · 1213 home-redesign"
+    static let buildTag = "r21 · 1213 home-tune"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

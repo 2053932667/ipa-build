@@ -197,7 +197,7 @@ struct CarTabView: View {
     private var hasFuel: Bool { (v?.fuelLiters ?? -1) > 0 }
 
     private var energyBlock: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 10) {
             energyRow(icon: "bolt.fill", tint: Theme.energy,
                       percent: Double(v?.soc ?? 0),
                       percentText: "\(v?.soc ?? 0)%",
@@ -212,7 +212,7 @@ struct CarTabView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .padding(.top, 10)
     }
 
     private func energyRow(icon: String, tint: Color, percent: Double,
@@ -225,36 +225,49 @@ struct CarTabView: View {
                 Text(percentText)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .frame(width: 46, alignment: .leading)
+                    .frame(width: 44, alignment: .leading)
                 Text(detail)
                     .font(Theme.caption(11))
                     .foregroundStyle(Theme.textTertiary)
-                Spacer()
+                    .frame(width: 74, alignment: .leading)
                 Text(range)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)
+                Spacer(minLength: 0)
             }
             Capsule()
                 .fill(Color.white.opacity(0.10))
-                .frame(width: 152, height: 3)
+                .frame(width: 148, height: 3)
                 .overlay(alignment: .leading) {
                     Capsule()
                         .fill(tint)
-                        .frame(width: max(4, 152 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
+                        .frame(width: max(4, 148 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
                 }
-                .padding(.leading, 20)
+                .padding(.leading, 19)
         }
     }
 
+    /// 车图只露车头：整体缩小，右侧裁掉车尾并用渐变遮罩收边
     private var heroCar: some View {
-        Image(state.paint.asset)
-            .resizable()
-            .scaledToFit()
-            .frame(height: 208)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.trailing, -54)
-            .padding(.top, 2)
-            .onLongPressGesture { showPaint = true }
+        HStack {
+            Spacer(minLength: 0)
+            Image(state.paint.asset)
+                .resizable()
+                .scaledToFit()
+                .frame(height: 168)
+                .frame(width: 204, alignment: .leading)
+                .clipped()
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.55),
+                        .init(color: .clear, location: 1.0),
+                    ], startPoint: .leading, endPoint: .trailing)
+                )
+                .onLongPressGesture { showPaint = true }
+        }
+        .padding(.trailing, 6)
+        .padding(.top, 2)
     }
 
     private var hairline: some View {
@@ -408,88 +421,29 @@ struct CarTabView: View {
 
     // MARK: - 控制 / 空调 / 充电
 
+    // MARK: - 控制 / 空调 / 充电（上一版卡片样式）
+
     private var entryRows: some View {
-        VStack(spacing: 0) {
-            hairline.padding(.leading, 20)
-            plainRow(icon: "square.grid.2x2", title: "控制",
-                     subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控") { showAll = true }
-            hairline.padding(.leading, 56)
-            plainRow(icon: "wind", title: "空调", subtitle: climateSubtitle) { showClimate = true }
-            hairline.padding(.leading, 56)
-            plainRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle) { showCharge = true }
-            hairline.padding(.leading, 56)
-            sentryRow
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-    }
-
-    private func plainRow(icon: String, title: String, subtitle: String,
-                          action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Theme.text.opacity(0.75))
-                    .frame(width: 30, alignment: .leading)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                    Text(subtitle)
-                        .font(Theme.caption(11))
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
+        ZoomCard(padding: 4) {
+            VStack(spacing: 0) {
+                Button { showAll = true } label: {
+                    ZoomListRow(icon: "square.grid.2x2", title: "控制",
+                                subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控")
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            .padding(.vertical, 13)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var sentryRow: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "shield")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Theme.text.opacity(0.75))
-                .frame(width: 30, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("哨兵")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                Text(sentrySubtitle)
-                    .font(Theme.caption(11))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(
-                get: { v?.sentryOn ?? false },
-                set: { on in
-                    Task {
-                        _ = await state.perform("setSentryMode", params: [
-                            "sendSentryModeSwitchSts": on ? "1" : "0",
-                            "sendSentryModeSensitivity": "\(v?.sentryLevel ?? 1)",
-                        ])
-                    }
+                .buttonStyle(.plain)
+                sep
+                Button { showClimate = true } label: {
+                    ZoomListRow(icon: "wind", title: "空调", subtitle: climateSubtitle)
                 }
-            ))
-            .labelsHidden()
-            .tint(Theme.accent)
-            .disabled(state.controlBusy)
+                .buttonStyle(.plain)
+                sep
+                Button { showCharge = true } label: {
+                    ZoomListRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(.vertical, 11)
-    }
-
-    private var sentrySubtitle: String {
-        guard let v else { return "未同步" }
-        return v.sentryOn
-            ? "守护中 · 灵敏度\(["低", "中", "高"][min(2, max(0, v.sentryLevel - 1))])"
-            : "已关闭"
+        .padding(.horizontal, 16)
     }
 
     private var climateSubtitle: String {
@@ -504,26 +458,47 @@ struct CarTabView: View {
         guard let v else { return "未同步" }
         if v.charging { return "\(v.soc)% · 充电中 \(Int(v.chargePower))kW" }
         if v.chargeGunConnected { return "\(v.soc)% · 已插枪未开始" }
-        return "\(v.soc)% · 预约未同步"
+        return "\(v.soc)% · 未充电"
     }
 
-    // MARK: - 位置 / 行程
+    // MARK: - 位置 / 行程 / 哨兵
 
     private var extraRows: some View {
-        VStack(spacing: 0) {
-            hairline.padding(.leading, 56)
-            plainRow(icon: "location.fill", title: "位置",
-                     subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位") { navigateToCar() }
-            hairline.padding(.leading, 56)
-            plainRow(icon: "chart.bar.xaxis", title: "行程", subtitle: tripsSubtitle) { showTrips = true }
+        ZoomCard(padding: 4) {
+            VStack(spacing: 0) {
+                Button { navigateToCar() } label: {
+                    ZoomListRow(icon: "location.fill", title: "位置",
+                                subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位",
+                                value: (v?.latitude ?? 0) != 0 ? "导航" : nil)
+                }
+                .buttonStyle(.plain)
+                sep
+                Button { showTrips = true } label: {
+                    ZoomListRow(icon: "chart.bar.xaxis", title: "行程",
+                                subtitle: state.trips.isEmpty
+                                    ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
+                                    : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count))
+                }
+                .buttonStyle(.plain)
+                sep
+                Button { showGuard = true } label: {
+                    ZoomListRow(icon: "eye", title: "哨兵", subtitle: sentrySubtitle)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
     }
 
-    private var tripsSubtitle: String {
-        state.trips.isEmpty
-            ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
-            : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count)
+    private var sentrySubtitle: String {
+        guard let v else { return "未同步" }
+        return v.sentryOn
+            ? "守护中 · 灵敏度\(["低", "中", "高"][min(2, max(0, v.sentryLevel - 1))])"
+            : "已关闭"
+    }
+
+    private var sep: some View {
+        Divider().overlay(Theme.stroke).padding(.leading, 44)
     }
 
     /// 服务端坐标是 GCJ02（国内），换到 Apple 地图会偏几百米，这里转换后再打开
