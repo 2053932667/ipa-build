@@ -23,25 +23,19 @@ struct CarTabView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                headerBlock
-                rangeBlock
-                energyBlock
-                heroCar
-                hairline.padding(.top, 8)
+                hero
+                hairline.padding(.horizontal, 20).padding(.top, 6)
                 mileageRow
-                channelBar
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                controlRow
-                    .padding(.horizontal, 6)
-                    .padding(.top, 12)
-                entryRows
-                extraRows
-                Spacer(minLength: 90)
+                channelBar.padding(.horizontal, 18).padding(.top, 8)
+                controlRow.padding(.horizontal, 6).padding(.top, 10)
+                entryRows.padding(.top, 14)
+                extraRows.padding(.top, 10)
+                Spacer(minLength: 4)
             }
-            .padding(.top, 4)
-            .padding(.bottom, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .refreshable { await state.refreshVehicle() }
         .screenBackground()
         .task { await autoBle() }
@@ -101,9 +95,19 @@ struct CarTabView: View {
         }
     }
 
-    // MARK: - 头部
+    // MARK: - 头部 + 续航 + 能量（车图浮在右侧，不额外占高度）
 
-    // MARK: - 头部
+    private var hero: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                headerBlock
+                rangeBlock
+                energyBlock
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            heroCar.padding(.top, 56)
+        }
+    }
 
     private var brandName: String {
         let m = state.creds.modelName
@@ -113,27 +117,27 @@ struct CarTabView: View {
 
     private var headerBlock: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(brandName)
-                    .font(.system(size: 23, weight: .heavy))
+                    .font(.system(size: 22, weight: .heavy))
                     .tracking(1.2)
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 6) {
-                    Circle().fill(lockDotColor).frame(width: 7, height: 7)
-                    Text(lockSummary).font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
+                    Circle().fill(lockDotColor).frame(width: 6, height: 6)
+                    Text(lockSummary).font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()
             Button { showHealth = true } label: {
                 Image(systemName: "bell")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .background(Circle().fill(Theme.cardHi))
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.top, 2)
     }
 
     private var lockDotColor: Color {
@@ -166,26 +170,22 @@ struct CarTabView: View {
         return v.evRange + v.fuelRange
     }
 
-    // MARK: - 主视觉
-
-    // MARK: - 续航与能量
-
     private var rangeBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("综合续航 RANGE")
-                .font(Theme.caption(10))
-                .tracking(1.6)
+                .font(Theme.caption(9))
+                .tracking(1.4)
                 .foregroundStyle(Theme.textTertiary)
-                .padding(.top, 20)
-            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                .padding(.top, 6)
+            HStack(alignment: .lastTextBaseline, spacing: 8) {
                 Text("\(rangeTotal)")
-                    .font(.system(size: 76, weight: .thin))
+                    .font(.system(size: 56, weight: .thin))
                     .foregroundStyle(Color(hex: 0xBED4E3))
                     .contentTransition(.numericText())
                 Text("km")
-                    .font(Theme.caption(15))
+                    .font(Theme.caption(13))
                     .foregroundStyle(Theme.textSecondary)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 8)
             }
         }
         .padding(.horizontal, 20)
@@ -197,7 +197,7 @@ struct CarTabView: View {
     private var hasFuel: Bool { (v?.fuelLiters ?? -1) > 0 }
 
     private var energyBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             energyRow(icon: "bolt.fill", tint: Theme.energy,
                       percent: Double(v?.soc ?? 0),
                       percentText: "\(v?.soc ?? 0)%",
@@ -212,62 +212,55 @@ struct CarTabView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 10)
+        .padding(.top, 6)
     }
 
     private func energyRow(icon: String, tint: Color, percent: Double,
                            percentText: String, detail: String, range: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-                Text(percentText)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 44, alignment: .leading)
-                Text(detail)
-                    .font(Theme.caption(11))
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(width: 74, alignment: .leading)
-                Text(range)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                Spacer(minLength: 0)
-            }
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 13)
+            Text(percentText)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .frame(width: 38, alignment: .leading)
             Capsule()
                 .fill(Color.white.opacity(0.10))
-                .frame(width: 148, height: 3)
+                .frame(width: 56, height: 3)
                 .overlay(alignment: .leading) {
                     Capsule()
                         .fill(tint)
-                        .frame(width: max(4, 148 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
+                        .frame(width: max(3, 56 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
                 }
-                .padding(.leading, 19)
+            Text(detail)
+                .font(Theme.caption(10))
+                .foregroundStyle(Theme.textTertiary)
+            Text(range)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: 0)
         }
     }
 
-    /// 车图只露车头：整体缩小，右侧裁掉车尾并用渐变遮罩收边
+    /// 车图只露车头，整体压在右上角
     private var heroCar: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Image(state.paint.asset)
-                .resizable()
-                .scaledToFit()
-                .frame(height: 168)
-                .frame(width: 204, alignment: .leading)
-                .clipped()
-                .mask(
-                    LinearGradient(stops: [
-                        .init(color: .black, location: 0.0),
-                        .init(color: .black, location: 0.55),
-                        .init(color: .clear, location: 1.0),
-                    ], startPoint: .leading, endPoint: .trailing)
-                )
-                .onLongPressGesture { showPaint = true }
-        }
-        .padding(.trailing, 6)
-        .padding(.top, 2)
+        Image(state.paint.asset)
+            .resizable()
+            .scaledToFit()
+            .frame(height: 128)
+            .frame(width: 148, alignment: .leading)
+            .clipped()
+            .mask(
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0.0),
+                    .init(color: .black, location: 0.52),
+                    .init(color: .clear, location: 1.0),
+                ], startPoint: .leading, endPoint: .trailing)
+            )
+            .onLongPressGesture { showPaint = true }
+            .padding(.trailing, -8)
     }
 
     private var hairline: some View {
@@ -277,15 +270,15 @@ struct CarTabView: View {
     private var mileageRow: some View {
         HStack {
             Text("\(ble.ready ? "蓝牙近场控车" : "云端控车") · 总里程 \(Int(v?.odometer ?? 0).formatted()) km")
-                .font(Theme.caption(11))
+                .font(Theme.caption(10))
                 .foregroundStyle(Theme.textSecondary)
             Spacer()
             Text("同步于 \(syncShort)")
-                .font(Theme.caption(11))
+                .font(Theme.caption(10))
                 .foregroundStyle(Theme.textTertiary)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 10)
+        .padding(.top, 6)
     }
 
     private var lockTitle: String {
@@ -299,7 +292,6 @@ struct CarTabView: View {
     }
 
     // MARK: - 控车通道（蓝牙近场 / 云端）
-
 
     private var channelDotColor: Color {
         if ble.ready { return Theme.energy }
@@ -344,8 +336,8 @@ struct CarTabView: View {
                     .foregroundStyle(Theme.textTertiary)
             }
             .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.cardHi))
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.cardHi))
         }
         .buttonStyle(.plain)
     }
@@ -392,7 +384,6 @@ struct CarTabView: View {
                         icon: lockIcon,
                         active: v?.doorsLocked == false,
                         busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
-                // 锁状态没拿到时不做猜测：直接进全部车控，那里有原始状态和两个按钮
                 guard let locked = v?.doorsLocked else { showAll = true; return }
                 if locked {
                     confirmUnlock = true
@@ -419,28 +410,50 @@ struct CarTabView: View {
         }
     }
 
-    // MARK: - 控制 / 空调 / 充电
+    // MARK: - 列表（紧凑行，保证整页不出现滚动）
 
-    // MARK: - 控制 / 空调 / 充电（上一版卡片样式）
+    private func compactRow(icon: String, title: String, subtitle: String,
+                            value: String? = nil,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Theme.cardHi))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text(subtitle)
+                        .font(Theme.caption(10))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if let value {
+                    Text(value).font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
     private var entryRows: some View {
-        ZoomCard(padding: 4) {
+        ZoomCard(padding: 6) {
             VStack(spacing: 0) {
-                Button { showAll = true } label: {
-                    ZoomListRow(icon: "square.grid.2x2", title: "控制",
-                                subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控")
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "square.grid.2x2", title: "控制",
+                           subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控") { showAll = true }
                 sep
-                Button { showClimate = true } label: {
-                    ZoomListRow(icon: "wind", title: "空调", subtitle: climateSubtitle)
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "wind", title: "空调", subtitle: climateSubtitle) { showClimate = true }
                 sep
-                Button { showCharge = true } label: {
-                    ZoomListRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle)
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle) { showCharge = true }
             }
         }
         .padding(.horizontal, 16)
@@ -461,30 +474,16 @@ struct CarTabView: View {
         return "\(v.soc)% · 未充电"
     }
 
-    // MARK: - 位置 / 行程 / 哨兵
-
     private var extraRows: some View {
-        ZoomCard(padding: 4) {
+        ZoomCard(padding: 6) {
             VStack(spacing: 0) {
-                Button { navigateToCar() } label: {
-                    ZoomListRow(icon: "location.fill", title: "位置",
-                                subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位",
-                                value: (v?.latitude ?? 0) != 0 ? "导航" : nil)
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "location.fill", title: "位置",
+                           subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位",
+                           value: (v?.latitude ?? 0) != 0 ? "导航" : nil) { navigateToCar() }
                 sep
-                Button { showTrips = true } label: {
-                    ZoomListRow(icon: "chart.bar.xaxis", title: "行程",
-                                subtitle: state.trips.isEmpty
-                                    ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
-                                    : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count))
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "chart.bar.xaxis", title: "行程", subtitle: tripsSubtitle) { showTrips = true }
                 sep
-                Button { showGuard = true } label: {
-                    ZoomListRow(icon: "eye", title: "哨兵", subtitle: sentrySubtitle)
-                }
-                .buttonStyle(.plain)
+                compactRow(icon: "eye", title: "哨兵", subtitle: sentrySubtitle) { showGuard = true }
             }
         }
         .padding(.horizontal, 16)
@@ -497,8 +496,14 @@ struct CarTabView: View {
             : "已关闭"
     }
 
+    private var tripsSubtitle: String {
+        state.trips.isEmpty
+            ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
+            : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count)
+    }
+
     private var sep: some View {
-        Divider().overlay(Theme.stroke).padding(.leading, 44)
+        Divider().overlay(Theme.stroke).padding(.leading, 40)
     }
 
     /// 服务端坐标是 GCJ02（国内），换到 Apple 地图会偏几百米，这里转换后再打开
@@ -584,7 +589,7 @@ struct QuickCircle: View {
             guard !busy else { return }
             action()
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 ZStack {
                     Circle()
                         .fill(active ? Theme.accent.opacity(0.14) : Color.white.opacity(0.04))
@@ -593,17 +598,17 @@ struct QuickCircle: View {
                                                    : Color.white.opacity(0.10),
                                             lineWidth: 1)
                         )
-                        .frame(width: 58, height: 58)
+                        .frame(width: 50, height: 50)
                     if busy {
                         ProgressView().progressViewStyle(.circular)
                             .tint(Theme.accent).scaleEffect(0.8)
                     } else {
                         Image(systemName: icon)
-                            .font(.system(size: 20, weight: .medium))
+                            .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(active ? Theme.accent : Theme.text)
                     }
                 }
-                Text(title).font(Theme.caption(12))
+                Text(title).font(Theme.caption(11))
                     .foregroundStyle(active ? Theme.accent : Theme.textSecondary)
             }
             .frame(maxWidth: .infinity)
