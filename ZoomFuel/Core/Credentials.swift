@@ -9,6 +9,9 @@ struct Credentials: Codable {
     var carId: String = ""
     var deviceId: String = ""
     var userId: String = ""
+    /// 车厂域（iov）用户 id，来自车辆详情里的 `userId`；数字钥匙验签必须用这个，
+    /// 社区账号的 `id` 是另一套（19 位数字），传错服务端直接判「签名不正确」
+    var dkUserId: String? = nil
     var memberId: String = ""
     var nickname: String = ""
     var plate: String = ""

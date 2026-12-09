@@ -154,8 +154,12 @@ final class AppState: ObservableObject {
             let detail = try await vehicleSvc.detail(token: carToken, vin: vin)
             if let cid = detail.str("carId") ?? detail.str("carID") {
                 CredentialStore.shared.update { $0.carId = cid }
-                creds = CredentialStore.shared.value
             }
+            // iov 域的 userId（32 位 hex）与社区 id 不是一回事，数字钥匙签名用它
+            if let du = detail.str("userId") ?? detail.str("id"), !du.isEmpty {
+                CredentialStore.shared.update { $0.dkUserId = du }
+            }
+            creds = CredentialStore.shared.value
             await refreshVehicle()
             await refreshSignin()
             await refreshPoints()
@@ -363,6 +367,13 @@ final class AppState: ObservableObject {
 
     // MARK: - 蓝牙控车
 
+    /// 数字钥匙（DK）签名要用的用户 id：优先 iov 域的 32 位 userId，
+    /// 缺失时才退回社区 id（老账号没重新拉过车辆详情时会走这条路）
+    var dkUserId: String {
+        if let v = creds.dkUserId, !v.isEmpty { return v }
+        return creds.userId
+    }
+
     /// 走近场蓝牙通道发一条 RKE。成功同样触发一次车况刷新。
     func blePerform(_ bleName: String, label: String) async {
         guard creds.hasCar else {
@@ -376,7 +387,7 @@ final class AppState: ObservableObject {
         let r = await ble.send(bleName: bleName,
                                token: creds.carToken,
                                carId: creds.carId,
-                               userId: creds.userId)
+                               userId: dkUserId)
         show(r.1, ok: r.0)
         if r.0 {
             try? await Task.sleep(nanoseconds: 3_000_000_000)

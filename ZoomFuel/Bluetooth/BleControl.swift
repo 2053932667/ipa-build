@@ -180,7 +180,10 @@ final class BleControl: ObservableObject {
         if provisioning { return "钥匙正在下载中，请稍等" }
         provisioning = true
         defer { provisioning = false }
-        appendLog("开始下载数字钥匙…")
+        appendLog("开始下载数字钥匙… userId=\(userId)")
+        if userId.count != 32 {
+            appendLog("注意：userId 不是 iov 的 32 位 id，服务端大概率回「签名不正确」")
+        }
         do {
             let stored = try await DkProvisioner().provision(token: token, carId: carId, userId: userId)
             let signMode = UserDefaults.standard.integer(forKey: "zoom.ble.signmode")

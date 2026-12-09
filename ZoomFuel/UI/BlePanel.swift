@@ -153,7 +153,7 @@ struct BlePanel: View {
         if !hasKey {
             let err = await ble.prepareKey(token: state.creds.carToken,
                                            carId: state.creds.carId,
-                                           userId: state.creds.userId)
+                                           userId: state.dkUserId)
             if let err {
                 errorText = err
                 return

@@ -67,7 +67,9 @@ actor ApiClient {
                 req.setValue(v, forHTTPHeaderField: k)
             }
         } else {
-            req.setValue(Identity.vcsAppId, forHTTPHeaderField: "vcs-app-id")
+            if !path.contains("/api/dk/") {
+                req.setValue(Identity.vcsAppId, forHTTPHeaderField: "vcs-app-id")
+            }
         }
 
         if let f = form {
