@@ -146,6 +146,12 @@ final class BleKeyLink: NSObject {
         let frame = queue.removeFirst()
         log("→ \(DkHex.string(frame))")
         p.writeValue(frame, for: c, type: writeType)
+        // withoutResponse 不会回调 didWriteValueFor，必须自己按 100ms 间隔推进队列
+        if writeType == .withoutResponse {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.writeGap) { [weak self] in
+                self?.resumeIfNeeded()
+            }
+        }
     }
 
     private func resumeIfNeeded() {
@@ -252,6 +258,11 @@ extension BleKeyLink: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error { log("写入失败：\(error.localizedDescription)") }
+        resumeIfNeeded()
+    }
+
+    /// withoutResponse 写满后系统会回调这里，接着推下一帧
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
         resumeIfNeeded()
     }
 }

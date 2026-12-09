@@ -5,6 +5,8 @@ import UIKit
 /// 状态行 → 可续航大数字 + 电量/油量细条 + 车图 → 云端控车 5 个圆按钮 → 控制/空调/充电 入口。
 struct CarTabView: View {
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var ble = BleControl.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showClimate = false
     @State private var showAll = false
     @State private var showGuard = false
@@ -12,6 +14,7 @@ struct CarTabView: View {
     @State private var showTrips = false
     @State private var showHealth = false
     @State private var showCharge = false
+    @State private var showBle = false
     @State private var confirmUnlock = false
     @State private var confirmTrunk = false
 
@@ -31,6 +34,16 @@ struct CarTabView: View {
         }
         .refreshable { await state.refreshVehicle() }
         .screenBackground()
+        .task { await autoBle() }
+        .onChange(of: scenePhase) { _, phase in
+            // 回到前台且没连上就再扫一次，车机休眠后重连靠这个
+            if phase == .active, !ble.isConnected { Task { await autoBle() } }
+        }
+        .onChange(of: state.dkUserId) { _, uid in
+            // 车辆详情回来后才有 32 位 iov userId，这时才补下载钥匙
+            if uid.count == 32 { Task { await autoBle() } }
+        }
+        .sheet(isPresented: $showBle) { BleSheet().environmentObject(state) }
         .sheet(isPresented: $showClimate) { ClimateView().environmentObject(state) }
         .sheet(isPresented: $showAll) { ControlAllView().environmentObject(state) }
         .sheet(isPresented: $showGuard) { GuardView().environmentObject(state) }
@@ -192,7 +205,7 @@ struct CarTabView: View {
                 .clipped()
 
                 HStack {
-                    Text("云端控车 · 总里程 \(Int(v?.odometer ?? 0).formatted()) km")
+                    Text(channelHeadline)
                         .font(Theme.caption(10))
                         .foregroundStyle(Theme.textTertiary)
                     Spacer()
@@ -203,9 +216,13 @@ struct CarTabView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
-                quickRow
+                channelBar
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+
+                controlRow
                     .padding(.horizontal, 10)
-                    .padding(.top, 10)
+                    .padding(.top, 8)
                     .padding(.bottom, 14)
             }
         }
@@ -219,6 +236,98 @@ struct CarTabView: View {
     private var lockIcon: String {
         guard let locked = v?.doorsLocked else { return "lock" }
         return locked ? "lock.fill" : "lock.open.fill"
+    }
+
+    // MARK: - 控车通道（蓝牙近场 / 云端）
+
+    private var channelHeadline: String {
+        let km = Int(v?.odometer ?? 0).formatted()
+        return ble.ready
+            ? "蓝牙近场控车 · 总里程 \(km) km"
+            : "云端控车 · 总里程 \(km) km"
+    }
+
+    private var channelDotColor: Color {
+        if ble.ready { return Theme.energy }
+        if case .failed = ble.linkState { return Theme.danger }
+        if ble.isConnected { return Theme.warn }
+        return Theme.textTertiary
+    }
+
+    private var channelStatus: String {
+        if ble.ready { return "蓝牙已连接 · 钥匙已认证" }
+        switch ble.linkState {
+        case .scanning: return "蓝牙 · 正在搜索车辆"
+        case .connecting(let n): return "蓝牙 · 正在连接 \(n)"
+        case .connected: return "蓝牙 · \(ble.authText)"
+        case .failed(let m): return "蓝牙未连接（\(m)）"
+        case .poweredOff: return "蓝牙未连接 · 系统蓝牙已关"
+        case .unauthorized: return "蓝牙未连接 · 未授权"
+        case .idle: return "蓝牙未连接 · 当前走云端控车"
+        }
+    }
+
+    private var channelAction: String {
+        if ble.ready { return "管理" }
+        if ble.isConnected { return "查看" }
+        return "连接"
+    }
+
+    private var channelBar: some View {
+        Button { showBle = true } label: {
+            HStack(spacing: 8) {
+                Circle().fill(channelDotColor).frame(width: 7, height: 7)
+                Text(channelStatus)
+                    .font(Theme.caption(11))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(channelAction)
+                    .font(Theme.caption(11))
+                    .foregroundStyle(Theme.accent)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.cardHi))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 认证通过走蓝牙近场键；否则仍是云端键，未连接也不会没得点
+    @ViewBuilder
+    private var controlRow: some View {
+        if ble.ready { bleRow } else { quickRow }
+    }
+
+    private var bleRow: some View {
+        HStack(spacing: 0) {
+            QuickCircle(title: "解锁", icon: "lock.open.fill", busy: ble.busy) {
+                Task { await state.blePerform("unlockCar", label: "解锁") }
+            }
+            QuickCircle(title: "锁车", icon: "lock.fill", busy: ble.busy) {
+                Task { await state.blePerform("lockCar", label: "锁车") }
+            }
+            QuickCircle(title: "尾门", icon: "car.rear", active: v?.trunkOpen == true, busy: ble.busy) {
+                Task { await state.blePerform("openTrunk", label: "开尾门") }
+            }
+            QuickCircle(title: "寻车", icon: "light.beacon.max", busy: ble.busy) {
+                Task { await state.blePerform("searchCar", label: "寻车") }
+            }
+            QuickCircle(title: "关窗", icon: "arrow.up.to.line", busy: ble.busy) {
+                Task { await state.blePerform("raiseWindow", label: "关窗") }
+            }
+        }
+    }
+
+    /// 每次进首页 / 冷启动 / 回前台都跑一次：备钥匙 → 直连记忆车辆 → 否则扫描
+    private func autoBle() async {
+        guard state.creds.hasCar else { return }
+        await ble.autoStart(token: state.creds.carToken,
+                            carId: state.creds.carId,
+                            userId: state.dkUserId)
     }
 
     // MARK: - 五个圆形快捷（已锁 / 空调 / 车窗 / 尾门 / 寻车）

@@ -159,7 +159,40 @@ struct BlePanel: View {
                 return
             }
         }
-        ble.scan()
+        // 走自动接管：有记忆车辆先直连，没有就扫描，掉线后还会自己重扫
+        await ble.autoStart(token: state.creds.carToken,
+                            carId: state.creds.carId,
+                            userId: state.dkUserId)
+    }
+}
+
+/// 首页点「连接」弹出的蓝牙面板：复用全部车控那张卡，外面套一层标题和关闭
+@MainActor
+struct BleSheet: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    BlePanel().environmentObject(state)
+                    Text("iOS 拿不到车端 MAC，只能在列表里点选车辆；选过一次会记住，下次进首页自动重连。车机休眠时第一次搜索可能搜不到，解锁车门或上车后重试即可。")
+                        .font(Theme.caption(10))
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+            }
+            .screenBackground()
+            .navigationTitle("蓝牙控车")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }.foregroundStyle(Theme.accent)
+                }
+            }
+        }
     }
 }
 

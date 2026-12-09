@@ -563,7 +563,7 @@ struct SettingsView: View {
     @State private var showLogout = false
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r18 · 1213 dk-userid"
+    static let buildTag = "r19 · 1213 ble-home"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

@@ -41,6 +41,10 @@ final class BleControl: ObservableObject {
     private var pendingRke: Int?
     private var authTimer: Task<Void, Never>?
     private var provisioning = false
+    /// 首页自动接管：开着就允许失败/掉线后自动重扫
+    private var autoMode = false
+    private var autoAttempts = 0
+    private var retryTask: Task<Void, Never>?
 
     private let peerKey = "zoom.ble.peerid"
 
@@ -62,6 +66,7 @@ final class BleControl: ObservableObject {
                 self?.session = nil
                 self?.ready = false
                 self?.authText = "连接已断开"
+                self?.scheduleRetryScan(after: 2)
             }
         }
         offlineLeft = DkKeyStore.shared.offlineLeft
@@ -85,11 +90,60 @@ final class BleControl: ObservableObject {
         link.connect(id)
     }
 
+    var isConnected: Bool {
+        if case .connected = linkState { return true }
+        return false
+    }
+
+    /// 首页/冷启动自动接管：先备好钥匙，有记忆车辆就直连，没有就扫描。
+    /// 失败或掉线后按 3s 间隔自动重扫，直到连上或用户手动断开。
+    func autoStart(token: String, carId: String, userId: String) async {
+        autoMode = true
+        autoAttempts = 0
+        guard !carId.isEmpty, !token.isEmpty else { return }
+        // 只有 iov 的 32 位 userId 才能签名，社区 id 传上去必被拒；等详情回来再下钥匙
+        if material == nil, !busy, userId.count == 32 {
+            _ = await prepareKey(token: token, carId: carId, userId: userId)
+        }
+        guard !isConnected else { return }
+        if savedPeerAvailable {
+            reconnectSaved()
+        } else {
+            scan()
+        }
+    }
+
+    /// 用户主动断开后就不再自动重连
+    func stopAuto() {
+        autoMode = false
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
+    private func scheduleRetryScan(after seconds: Double = 3) {
+        guard autoMode else { return }
+        retryTask?.cancel()
+        // 失败越多次间隔越长，避免一直扫描耗电、日志刷屏（最长 15s）
+        autoAttempts += 1
+        let delay = min(seconds + Double(autoAttempts) * 2.0, 15.0)
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, self.autoMode, !self.isConnected else { return }
+            // 蓝牙关着/没授权时重扫没有意义，避免日志刷屏
+            switch self.linkState {
+            case .poweredOff, .unauthorized: return
+            default: break
+            }
+            self.scan()
+        }
+    }
+
     var savedPeerAvailable: Bool {
         UserDefaults.standard.string(forKey: peerKey) != nil
     }
 
     func disconnect() {
+        stopAuto()
         link.disconnect()
         session = nil
         ready = false
@@ -101,10 +155,16 @@ final class BleControl: ObservableObject {
         appendLog("状态：\(s.text)")
         switch s {
         case .connected:
+            retryTask?.cancel()
+            autoAttempts = 0
             beginAuth()
-        case .idle, .failed(_):
+        case .idle:
             ready = false
             authTimer?.cancel()
+        case .failed(_):
+            ready = false
+            authTimer?.cancel()
+            scheduleRetryScan(after: 3)
         default:
             break
         }
