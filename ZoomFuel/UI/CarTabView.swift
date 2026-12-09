@@ -7,6 +7,8 @@ struct CarTabView: View {
     @EnvironmentObject private var state: AppState
     @ObservedObject private var ble = BleControl.shared
     @Environment(\.scenePhase) private var scenePhase
+    /// 参考机型 iPhone 15 Pro（内容区 393×710pt）；所有主尺寸按可用区域等比缩放
+    @State private var scale: CGFloat = 1
     @State private var showClimate = false
     @State private var showAll = false
     @State private var showGuard = false
@@ -26,16 +28,23 @@ struct CarTabView: View {
                 hero
                 hairline.padding(.horizontal, 20).padding(.top, 6)
                 mileageRow
-                channelBar.padding(.horizontal, 18).padding(.top, 8)
-                controlRow.padding(.horizontal, 6).padding(.top, 10)
-                entryRows.padding(.top, 14)
-                extraRows.padding(.top, 10)
+                channelBar.padding(.horizontal, 20 * scale).padding(.top, 10 * scale)
+                controlRow.padding(.horizontal, 6).padding(.top, 10 * scale)
+                entryRows.padding(.top, 12 * scale)
+                extraRows.padding(.top, 8 * scale)
                 Spacer(minLength: 4)
             }
             .padding(.top, 2)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .background(
+            GeometryReader { g in
+                Color.clear
+                    .onAppear { scale = fitScale(g.size) }
+                    .onChange(of: g.size) { _, sz in scale = fitScale(sz) }
+            }
+        )
         .refreshable { await state.refreshVehicle() }
         .screenBackground()
         .task { await autoBle() }
@@ -105,7 +114,7 @@ struct CarTabView: View {
                 energyBlock
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            heroCar.padding(.top, 56)
+            heroCar.padding(.top, 60 * scale)
         }
     }
 
@@ -117,27 +126,27 @@ struct CarTabView: View {
 
     private var headerBlock: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6 * scale) {
                 Text(brandName)
-                    .font(.system(size: 22, weight: .heavy))
+                    .font(.system(size: 23 * scale, weight: .heavy))
                     .tracking(1.2)
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 6) {
-                    Circle().fill(lockDotColor).frame(width: 6, height: 6)
-                    Text(lockSummary).font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                    Circle().fill(lockDotColor).frame(width: 7, height: 7)
+                    Text(lockSummary).font(Theme.caption(12 * scale)).foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()
             Button { showHealth = true } label: {
                 Image(systemName: "bell")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15 * scale, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 38 * scale, height: 38 * scale)
                     .background(Circle().fill(Theme.cardHi))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 2)
+        .padding(.horizontal, 22 * scale)
+        .padding(.top, 4 * scale)
     }
 
     private var lockDotColor: Color {
@@ -173,22 +182,22 @@ struct CarTabView: View {
     private var rangeBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("综合续航 RANGE")
-                .font(Theme.caption(9))
-                .tracking(1.4)
+                .font(Theme.caption(10 * scale))
+                .tracking(1.6)
                 .foregroundStyle(Theme.textTertiary)
-                .padding(.top, 6)
-            HStack(alignment: .lastTextBaseline, spacing: 8) {
+                .padding(.top, 4)
+            HStack(alignment: .lastTextBaseline, spacing: 9 * scale) {
                 Text("\(rangeTotal)")
-                    .font(.system(size: 56, weight: .thin))
+                    .font(.system(size: 72 * scale, weight: .thin))
                     .foregroundStyle(Color(hex: 0xBED4E3))
                     .contentTransition(.numericText())
                 Text("km")
-                    .font(Theme.caption(13))
+                    .font(Theme.caption(15 * scale))
                     .foregroundStyle(Theme.textSecondary)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10 * scale)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 22 * scale)
     }
 
     /// 31 度电池对应 soc%；油量按 45L 油箱换算百分比
@@ -197,7 +206,7 @@ struct CarTabView: View {
     private var hasFuel: Bool { (v?.fuelLiters ?? -1) > 0 }
 
     private var energyBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8 * scale) {
             energyRow(icon: "bolt.fill", tint: Theme.energy,
                       percent: Double(v?.soc ?? 0),
                       percentText: "\(v?.soc ?? 0)%",
@@ -211,34 +220,34 @@ struct CarTabView: View {
                           range: "\(v?.fuelRange ?? 0)km")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.horizontal, 22 * scale)
+        .padding(.top, 6 * scale)
     }
 
     private func energyRow(icon: String, tint: Color, percent: Double,
                            percentText: String, detail: String, range: String) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8 * scale) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12 * scale, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 13)
+                .frame(width: 15 * scale)
             Text(percentText)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13 * scale, weight: .semibold))
                 .foregroundStyle(Theme.text)
-                .frame(width: 38, alignment: .leading)
+                .frame(width: 44 * scale, alignment: .leading)
             Capsule()
                 .fill(Color.white.opacity(0.10))
-                .frame(width: 56, height: 3)
+                .frame(width: 78 * scale, height: 3)
                 .overlay(alignment: .leading) {
                     Capsule()
                         .fill(tint)
-                        .frame(width: max(3, 56 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
+                        .frame(width: max(3, 78 * scale * CGFloat(min(100, max(0, percent))) / 100), height: 3)
                 }
             Text(detail)
-                .font(Theme.caption(10))
+                .font(Theme.caption(11 * scale))
                 .foregroundStyle(Theme.textTertiary)
             Text(range)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13 * scale, weight: .medium))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 0)
         }
@@ -249,8 +258,8 @@ struct CarTabView: View {
         Image(state.paint.asset)
             .resizable()
             .scaledToFit()
-            .frame(height: 128)
-            .frame(width: 148, alignment: .leading)
+            .frame(height: 133 * scale)
+            .frame(width: 216 * scale, alignment: .leading)
             .clipped()
             .mask(
                 LinearGradient(stops: [
@@ -260,7 +269,7 @@ struct CarTabView: View {
                 ], startPoint: .leading, endPoint: .trailing)
             )
             .onLongPressGesture { showPaint = true }
-            .padding(.trailing, -8)
+            .padding(.trailing, -10 * scale)
     }
 
     private var hairline: some View {
@@ -270,15 +279,15 @@ struct CarTabView: View {
     private var mileageRow: some View {
         HStack {
             Text("\(ble.ready ? "蓝牙近场控车" : "云端控车") · 总里程 \(Int(v?.odometer ?? 0).formatted()) km")
-                .font(Theme.caption(10))
+                .font(Theme.caption(11 * scale))
                 .foregroundStyle(Theme.textSecondary)
             Spacer()
             Text("同步于 \(syncShort)")
-                .font(Theme.caption(10))
+                .font(Theme.caption(11 * scale))
                 .foregroundStyle(Theme.textTertiary)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.horizontal, 22 * scale)
+        .padding(.top, 8 * scale)
     }
 
     private var lockTitle: String {
@@ -335,9 +344,9 @@ struct CarTabView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.cardHi))
+            .padding(.horizontal, 13 * scale)
+            .frame(height: 34 * scale)
+            .background(RoundedRectangle(cornerRadius: 10 * scale).fill(Theme.cardHi))
         }
         .buttonStyle(.plain)
     }
@@ -418,16 +427,16 @@ struct CarTabView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16 * scale, weight: .semibold))
                     .foregroundStyle(Theme.accent)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30 * scale, height: 30 * scale)
                     .background(Circle().fill(Theme.cardHi))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 16 * scale, weight: .semibold))
                         .foregroundStyle(Theme.text)
                     Text(subtitle)
-                        .font(Theme.caption(10))
+                        .font(Theme.caption(11 * scale))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
                 }
@@ -436,10 +445,10 @@ struct CarTabView: View {
                     Text(value).font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12 * scale, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
             }
-            .padding(.vertical, 7)
+            .padding(.vertical, 7 * scale)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -456,7 +465,7 @@ struct CarTabView: View {
                 compactRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle) { showCharge = true }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18 * scale)
     }
 
     private var climateSubtitle: String {
@@ -486,7 +495,7 @@ struct CarTabView: View {
                 compactRow(icon: "eye", title: "哨兵", subtitle: sentrySubtitle) { showGuard = true }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18 * scale)
     }
 
     private var sentrySubtitle: String {
@@ -494,6 +503,12 @@ struct CarTabView: View {
         return v.sentryOn
             ? "守护中 · 灵敏度\(["低", "中", "高"][min(2, max(0, v.sentryLevel - 1))])"
             : "已关闭"
+    }
+
+    /// 参考内容区 393×710（iPhone 15 Pro 去掉安全区与 Tab 后）；宽高取小者，保证任何机型都一屏
+    private func fitScale(_ size: CGSize) -> CGFloat {
+        guard size.width > 0, size.height > 0 else { return 1 }
+        return min(size.width / 393.0, size.height / 710.0)
     }
 
     private var tripsSubtitle: String {

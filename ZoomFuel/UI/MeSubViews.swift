@@ -563,7 +563,7 @@ struct SettingsView: View {
     @State private var showLogout = false
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r22 · 1210 onescreen"
+    static let buildTag = "r23 · 1210 ratio"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
