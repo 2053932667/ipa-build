@@ -22,15 +22,25 @@ struct CarTabView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                header
-                heroCard
+            VStack(alignment: .leading, spacing: 0) {
+                headerBlock
+                rangeBlock
+                energyBlock
+                heroCar
+                hairline.padding(.top, 8)
+                mileageRow
+                channelBar
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                controlRow
+                    .padding(.horizontal, 6)
+                    .padding(.top, 12)
                 entryRows
                 extraRows
-                Spacer(minLength: 96)
+                Spacer(minLength: 90)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
         }
         .refreshable { await state.refreshVehicle() }
         .screenBackground()
@@ -93,28 +103,37 @@ struct CarTabView: View {
 
     // MARK: - 头部
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("我的爱车").font(Theme.title(22)).foregroundStyle(Theme.text)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(lockDotColor)
-                            .frame(width: 6, height: 6)
-                        Text(lockSummary).font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
-                    }
-                }
-                Spacer()
-                Button { showHealth = true } label: {
-                    Image(systemName: "bell")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Theme.cardHi))
+    // MARK: - 头部
+
+    private var brandName: String {
+        let m = state.creds.modelName
+        if m.uppercased().contains("EZ") { return "MAZDA EZ60" }
+        return m.isEmpty ? "MY MAZDA" : m.uppercased()
+    }
+
+    private var headerBlock: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(brandName)
+                    .font(.system(size: 23, weight: .heavy))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.text)
+                HStack(spacing: 6) {
+                    Circle().fill(lockDotColor).frame(width: 7, height: 7)
+                    Text(lockSummary).font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
                 }
             }
+            Spacer()
+            Button { showHealth = true } label: {
+                Image(systemName: "bell")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Theme.cardHi))
+            }
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
     }
 
     private var lockDotColor: Color {
@@ -149,83 +168,111 @@ struct CarTabView: View {
 
     // MARK: - 主视觉
 
-    private var heroCard: some View {
-        ZoomCard(padding: 0) {
-            VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    Image(state.paint.asset)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(height: 168)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, -26)
-                        .offset(x: 10, y: 46)
-                        .onLongPressGesture { showPaint = true }
+    // MARK: - 续航与能量
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("可续航 RANGE")
-                            .font(Theme.caption(10))
-                            .foregroundStyle(Theme.textTertiary)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(rangeTotal)")
-                                .font(Theme.number(52))
-                                .foregroundStyle(Theme.text)
-                                .contentTransition(.numericText())
-                            Text("km")
-                                .font(Theme.caption(14))
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            EnergyLine(icon: "bolt.fill",
-                                       percent: v?.soc ?? 0,
-                                       leading: "\(v?.soc ?? 0)%",
-                                       tail: "\(v?.evRange ?? 0) km",
-                                       tint: Theme.energy)
-                            if (v?.fuelPercent ?? -1) >= 0 {
-                                EnergyLine(icon: "drop.fill",
-                                           percent: v?.fuelPercent ?? 0,
-                                           leading: v?.fuelLabel ?? "—",
-                                           tail: "\(v?.fuelRange ?? 0) km",
-                                           tint: Theme.fuel)
-                            } else if (v?.fuelRange ?? 0) > 0 {
-                                // 车端没报升数时至少别把油续航藏起来
-                                EnergyLine(icon: "drop.fill",
-                                           percent: 0,
-                                           leading: "—",
-                                           tail: "\(v?.fuelRange ?? 0) km",
-                                           tint: Theme.fuel)
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-                    .padding(.leading, 18)
-                    .padding(.top, 16)
-                }
-                .frame(height: 214)
-                .clipped()
-
-                HStack {
-                    Text(channelHeadline)
-                        .font(Theme.caption(10))
-                        .foregroundStyle(Theme.textTertiary)
-                    Spacer()
-                    Text("同步于 \(syncShort)")
-                        .font(Theme.caption(10))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-
-                channelBar
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-
-                controlRow
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                    .padding(.bottom, 14)
+    private var rangeBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("综合续航 RANGE")
+                .font(Theme.caption(10))
+                .tracking(1.6)
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.top, 20)
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                Text("\(rangeTotal)")
+                    .font(.system(size: 76, weight: .thin))
+                    .foregroundStyle(Color(hex: 0xBED4E3))
+                    .contentTransition(.numericText())
+                Text("km")
+                    .font(Theme.caption(15))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.bottom, 12)
             }
         }
+        .padding(.horizontal, 20)
+    }
+
+    /// 31 度电池对应 soc%；油量按 45L 油箱换算百分比
+    private var batteryKwh: Double { Double(v?.soc ?? 0) / 100.0 * 31.0 }
+    private var fuelPercent: Int { v?.fuelPercent ?? -1 }
+    private var hasFuel: Bool { (v?.fuelLiters ?? -1) > 0 }
+
+    private var energyBlock: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            energyRow(icon: "bolt.fill", tint: Theme.energy,
+                      percent: Double(v?.soc ?? 0),
+                      percentText: "\(v?.soc ?? 0)%",
+                      detail: String(format: "%.1f kWh", batteryKwh),
+                      range: "\(v?.evRange ?? 0)km")
+            if hasFuel {
+                energyRow(icon: "drop.fill", tint: Theme.fuel,
+                          percent: Double(fuelPercent),
+                          percentText: "\(fuelPercent)%",
+                          detail: String(format: "%.0f L", v?.fuelLiters ?? 0),
+                          range: "\(v?.fuelRange ?? 0)km")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+    }
+
+    private func energyRow(icon: String, tint: Color, percent: Double,
+                           percentText: String, detail: String, range: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(percentText)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 46, alignment: .leading)
+                Text(detail)
+                    .font(Theme.caption(11))
+                    .foregroundStyle(Theme.textTertiary)
+                Spacer()
+                Text(range)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.text)
+            }
+            Capsule()
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 152, height: 3)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: max(4, 152 * CGFloat(min(100, max(0, percent))) / 100), height: 3)
+                }
+                .padding(.leading, 20)
+        }
+    }
+
+    private var heroCar: some View {
+        Image(state.paint.asset)
+            .resizable()
+            .scaledToFit()
+            .frame(height: 208)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, -54)
+            .padding(.top, 2)
+            .onLongPressGesture { showPaint = true }
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+    }
+
+    private var mileageRow: some View {
+        HStack {
+            Text("\(ble.ready ? "蓝牙近场控车" : "云端控车") · 总里程 \(Int(v?.odometer ?? 0).formatted()) km")
+                .font(Theme.caption(11))
+                .foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Text("同步于 \(syncShort)")
+                .font(Theme.caption(11))
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
     }
 
     private var lockTitle: String {
@@ -240,12 +287,6 @@ struct CarTabView: View {
 
     // MARK: - 控车通道（蓝牙近场 / 云端）
 
-    private var channelHeadline: String {
-        let km = Int(v?.odometer ?? 0).formatted()
-        return ble.ready
-            ? "蓝牙近场控车 · 总里程 \(km) km"
-            : "云端控车 · 总里程 \(km) km"
-    }
 
     private var channelDotColor: Color {
         if ble.ready { return Theme.energy }
@@ -368,26 +409,87 @@ struct CarTabView: View {
     // MARK: - 控制 / 空调 / 充电
 
     private var entryRows: some View {
-        ZoomCard(padding: 4) {
-            VStack(spacing: 0) {
-                Button { showAll = true } label: {
-                    ZoomListRow(icon: "square.grid.2x2", title: "控制",
-                                subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控")
-                }
-                .buttonStyle(.plain)
-                sep
-                Button { showClimate = true } label: {
-                    ZoomListRow(icon: "wind", title: "空调",
-                                subtitle: climateSubtitle)
-                }
-                .buttonStyle(.plain)
-                sep
-                Button { showCharge = true } label: {
-                    ZoomListRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle)
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(spacing: 0) {
+            hairline.padding(.leading, 20)
+            plainRow(icon: "square.grid.2x2", title: "控制",
+                     subtitle: "车窗 · 遮阳帘 · 寻车 · 全部车控") { showAll = true }
+            hairline.padding(.leading, 56)
+            plainRow(icon: "wind", title: "空调", subtitle: climateSubtitle) { showClimate = true }
+            hairline.padding(.leading, 56)
+            plainRow(icon: "bolt", title: "充电", subtitle: chargeSubtitle) { showCharge = true }
+            hairline.padding(.leading, 56)
+            sentryRow
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+    }
+
+    private func plainRow(icon: String, title: String, subtitle: String,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(Theme.text.opacity(0.75))
+                    .frame(width: 30, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text(subtitle)
+                        .font(Theme.caption(11))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sentryRow: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "shield")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Theme.text.opacity(0.75))
+                .frame(width: 30, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("哨兵")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(sentrySubtitle)
+                    .font(Theme.caption(11))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { v?.sentryOn ?? false },
+                set: { on in
+                    Task {
+                        _ = await state.perform("setSentryMode", params: [
+                            "sendSentryModeSwitchSts": on ? "1" : "0",
+                            "sendSentryModeSensitivity": "\(v?.sentryLevel ?? 1)",
+                        ])
+                    }
+                }
+            ))
+            .labelsHidden()
+            .tint(Theme.accent)
+            .disabled(state.controlBusy)
+        }
+        .padding(.vertical, 11)
+    }
+
+    private var sentrySubtitle: String {
+        guard let v else { return "未同步" }
+        return v.sentryOn
+            ? "守护中 · 灵敏度\(["低", "中", "高"][min(2, max(0, v.sentryLevel - 1))])"
+            : "已关闭"
     }
 
     private var climateSubtitle: String {
@@ -402,42 +504,26 @@ struct CarTabView: View {
         guard let v else { return "未同步" }
         if v.charging { return "\(v.soc)% · 充电中 \(Int(v.chargePower))kW" }
         if v.chargeGunConnected { return "\(v.soc)% · 已插枪未开始" }
-        return "\(v.soc)% · 未充电"
+        return "\(v.soc)% · 预约未同步"
     }
 
-    // MARK: - 位置 / 行程 / 哨兵
+    // MARK: - 位置 / 行程
 
     private var extraRows: some View {
-        ZoomCard(padding: 4) {
-            VStack(spacing: 0) {
-                Button { navigateToCar() } label: {
-                    ZoomListRow(icon: "location.fill", title: "位置",
-                                subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位",
-                                value: (v?.latitude ?? 0) != 0 ? "导航" : nil)
-                }
-                .buttonStyle(.plain)
-                sep
-                Button { showTrips = true } label: {
-                    ZoomListRow(icon: "chart.bar.xaxis", title: "行程",
-                                subtitle: state.trips.isEmpty
-                                    ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
-                                    : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count))
-                }
-                .buttonStyle(.plain)
-                sep
-                Button { showGuard = true } label: {
-                    ZoomListRow(icon: "eye", title: "哨兵",
-                                subtitle: (v?.sentryOn ?? false)
-                                    ? "守护中 · 灵敏度\(["低", "中", "高"][min(2, max(0, (v?.sentryLevel ?? 1) - 1))])"
-                                    : "已关闭")
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(spacing: 0) {
+            hairline.padding(.leading, 56)
+            plainRow(icon: "location.fill", title: "位置",
+                     subtitle: v?.address.isEmpty == false ? v!.address : "暂无定位") { navigateToCar() }
+            hairline.padding(.leading, 56)
+            plainRow(icon: "chart.bar.xaxis", title: "行程", subtitle: tripsSubtitle) { showTrips = true }
         }
+        .padding(.horizontal, 20)
     }
 
-    private var sep: some View {
-        Divider().overlay(Theme.stroke).padding(.leading, 44)
+    private var tripsSubtitle: String {
+        state.trips.isEmpty
+            ? String(format: "总里程 %.0f km", v?.odometer ?? 0)
+            : String(format: "本月 %.1f km · %d 次", state.tripsThisMonth.km, state.tripsThisMonth.count)
     }
 
     /// 服务端坐标是 GCJ02（国内），换到 Apple 地图会偏几百米，这里转换后再打开
@@ -523,20 +609,26 @@ struct QuickCircle: View {
             guard !busy else { return }
             action()
         } label: {
-            VStack(spacing: 7) {
+            VStack(spacing: 8) {
                 ZStack {
-                    Circle().fill(active ? Theme.accent.opacity(0.14) : Theme.cardHi)
-                        .frame(width: 46, height: 46)
+                    Circle()
+                        .fill(active ? Theme.accent.opacity(0.14) : Color.white.opacity(0.04))
+                        .overlay(
+                            Circle().stroke(active ? Theme.accent.opacity(0.55)
+                                                   : Color.white.opacity(0.10),
+                                            lineWidth: 1)
+                        )
+                        .frame(width: 58, height: 58)
                     if busy {
                         ProgressView().progressViewStyle(.circular)
                             .tint(Theme.accent).scaleEffect(0.8)
                     } else {
                         Image(systemName: icon)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(active ? Theme.accent : Theme.text)
                     }
                 }
-                Text(title).font(Theme.caption(11))
+                Text(title).font(Theme.caption(12))
                     .foregroundStyle(active ? Theme.accent : Theme.textSecondary)
             }
             .frame(maxWidth: .infinity)
