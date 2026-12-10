@@ -198,6 +198,7 @@ final class BleControl: ObservableObject {
         }
         session.updateMtu(link.maxWriteLength)
         let reaction = session.onData(data)
+        for n in session.takeNotes() { appendLog(n) }
         if !reaction.writes.isEmpty {
             link.write(reaction.writes)
         }

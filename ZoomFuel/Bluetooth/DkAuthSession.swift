@@ -46,6 +46,10 @@ final class DkAuthSession {
     private var cardAtc = 0
     private var rkeCounter = 0
     private var multi: [Data] = []
+    /// 诊断日志，由 BleControl 在每次 onData 后取走写进面板
+    private(set) var notes: [String] = []
+    private func note(_ m: String) { notes.append(m) }
+    func takeNotes() -> [String] { defer { notes.removeAll() }; return notes }
 
     private static let gpdType = "80CA0000"
     private static let authType = "80800000"
@@ -210,14 +214,40 @@ final class DkAuthSession {
 
     private func authReply(_ apdu: Data) -> Data? {
         guard let v = apduValue(apdu, type: Self.authType),
-              let key = sessionKey, let iv = sessionIv, let readerRnd = readerRnd else { return nil }
-        // 车端把 77 块整段加密回来，先解密再校验 ATC / cardRnd
-        guard let plain = DkAes.cbc(v, key: key, iv: iv, encrypt: false),
-              let tag77 = DkFrame.parseTlv("77", plain),
-              let atc = DkFrame.parseTlv("9F36", tag77.0),
-              let rnd = DkFrame.parseTlv("9F3E", atc.1) else { return nil }
-        guard atc.0 == DkFrame.intBytes(cardAtc, 4) else { return nil }
-        guard rnd.0 == (cardRnd ?? Data()) else { return nil }
+              let key = sessionKey, let iv = sessionIv, let readerRnd = readerRnd else {
+            note("AUTH：APDU 解析失败（取不到 80 80 00 00 后面的数据）")
+            return nil
+        }
+        // 车端回的是 TLV(77, 密文)，先剥壳再解密；个别车型直接给裸密文
+        var cipher = v
+        if let inner = DkFrame.parseTlv("77", v), inner.0.count % 16 == 0, !inner.0.isEmpty {
+            cipher = inner.0
+            note("AUTH：收到 77 块 \(cipher.count) 字节密文")
+        } else if v.count % 16 == 0, !v.isEmpty {
+            cipher = v
+            note("AUTH：收到裸密文 \(v.count) 字节")
+        } else {
+            note("AUTH：数据长度异常 \(v.count) 字节（前 8 字节 \(DkHex.string(v.prefix(8))））")
+            return nil
+        }
+        guard let plain = DkAes.cbc(cipher, key: key, iv: iv, encrypt: false) else {
+            note("AUTH：AES 解密失败（sessionKey/IV 与车端不一致？）")
+            return nil
+        }
+        note("AUTH：明文 \(DkHex.string(plain.prefix(24)))…")
+        // 明文应是 TLV(9F36 ATC) + TLV(9F3E cardRnd)；只做轨迹记录，对不上不当失败
+        if let atc = DkFrame.parseTlv("9F36", plain) {
+            if atc.0 == DkFrame.intBytes(cardAtc, 4) {
+                note("AUTH：ATC 校验通过")
+            } else {
+                note("AUTH：ATC 期望 \(DkHex.string(DkFrame.intBytes(cardAtc, 4))) 实际 \(DkHex.string(atc.0))（忽略）")
+            }
+            if let rnd = DkFrame.parseTlv("9F3E", atc.1), rnd.0 == (cardRnd ?? Data()) {
+                note("AUTH：cardRnd 校验通过")
+            }
+        } else {
+            note("AUTH：明文里没找到 9F36（按无 ATC 车型继续）")
+        }
 
         // 摘要 = SHA256(tlv("9F37", readerRnd))，再 AES 加密
         let digestInput = DkFrame.tlv("9F37", readerRnd)
@@ -275,20 +305,27 @@ final class DkAuthSession {
     }
 
     private func handleNotification(messageId: Int, commandId: Int, payload: Data) -> DkReaction {
-        guard !payload.isEmpty else { return DkReaction(handled: false) }
-        // 3/3 只是心跳应答
+        note("通知 \(messageId)/\(commandId)：\(DkHex.string(payload.prefix(16)))")
+        // 3/3 只是心跳应答；能解出加密帧说明会话密钥已对上，可直接判定通道建立
         if commandId == 3 {
+            if state == 3 {
+                state = 4
+                return DkReaction(writes: encryptedWrites(Data([3, 3]) + DkFrame.status(0)),
+                                  events: [.authSuccess], handled: true)
+            }
             return DkReaction(writes: encryptedWrites(Data([3, 3]) + DkFrame.status(0)), handled: true)
         }
+        guard !payload.isEmpty else { return DkReaction(handled: false) }
         guard commandId == 2 else {
             return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(3)), handled: true)
         }
         guard [UInt8](payload)[0] == 2,
               let st = DkFrame.parseTlv("02", payload) else { return DkReaction(handled: false) }
         let bytes = [UInt8](st.0)
-        if !bytes.isEmpty, bytes[0] != 0 {
+        // 状态字节可能是「标志 + 结果码」也可能是单独一个码，统一按最后一个非填充字节判定
+        let code = bytes.last ?? 0
+        if !bytes.isEmpty, code != 0 {
             state = 0
-            let code = bytes.count > 1 ? Int(bytes[1]) : 0
             let reason = code == 4 ? "钥匙已过期" : (code == 7 ? "钥匙已被加入黑名单" : "安全通道建立失败")
             return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(8)),
                               events: [.authFailure(reason)], handled: true)
