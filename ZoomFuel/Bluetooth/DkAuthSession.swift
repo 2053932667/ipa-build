@@ -93,7 +93,10 @@ final class DkAuthSession {
         if head.encrypt == DkFrame.encYes {
             guard state == 3 || state == 4 else {
                 multi.removeAll()
-                return DkReaction(writes: plainWrites(1, 1, DkFrame.status(8)), handled: true)
+                // 认证前车端会先推一帧加密通知（此时会话密钥还没协商），回 status 会被车端当作失败断开，
+                // 这里静默忽略，继续等它下发 GPD
+                note("认证前的加密帧 \(head.body.count) 字节，静默忽略")
+                return DkReaction(handled: true)
             }
             guard let plain = decrypt(body) else {
                 return DkReaction(handled: false)
@@ -143,6 +146,7 @@ final class DkAuthSession {
                                   events: [.authFailure("钥匙鉴权失败（GPD）")], handled: true)
             }
             state = 2
+            note("GPD：已回 77 证书块（sessionKey 已派生）")
             return DkReaction(writes: plainWrites(messageId, commandId, reply), handled: true)
         }
         if state == 2 {

@@ -40,6 +40,9 @@ final class BleControl: ObservableObject {
     private var material: DkKeyMaterial?
     private var pendingRke: Int?
     private var authTimer: Task<Void, Never>?
+    private var authProbe: Task<Void, Never>?
+    /// 每次 beginAuth 自增，用来作废旧连接留下的定时器
+    private var authSeq = 0
     private var provisioning = false
     /// 首页自动接管：开着就允许失败/掉线后自动重扫
     private var autoMode = false
@@ -144,6 +147,7 @@ final class BleControl: ObservableObject {
 
     func disconnect() {
         stopAuto()
+        authProbe?.cancel()
         link.disconnect()
         session = nil
         ready = false
@@ -180,14 +184,27 @@ final class BleControl: ObservableObject {
         session = DkAuthSession(material: material, mtu: link.maxWriteLength)
         authText = "等待车端发起钥匙认证…"
         ready = false
+        authSeq += 1
+        let seq = authSeq
         authTimer?.cancel()
         authTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 20_000_000_000)
-            guard let self else { return }
+            guard let self, self.authSeq == seq else { return }
             if !self.ready {
                 self.authText = "20s 内没收到车端认证请求（车可能已休眠，或需要先解锁车门）"
                 self.appendLog("认证超时")
             }
+        }
+        // 车端有时连上后先推一帧加密通知、迟迟不下发 GPD；等 5s 没动静就断开重连，
+        // 重新连上后车端大概率会按正常顺序发 GPD，这是实测最容易拿到认证机会的方式
+        authProbe?.cancel()
+        authProbe = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, self.authSeq == seq, case .connected = self.linkState,
+                  !self.ready, let s = self.session, s.state == 0 else { return }
+            self.appendLog("车端 5s 内没发起 GPD，断开重连")
+            self.link.disconnect()
+            self.scheduleRetryScan(after: 2)
         }
     }
 
@@ -209,6 +226,7 @@ final class BleControl: ObservableObject {
                 authText = "钥匙认证成功，可用蓝牙控车"
                 appendLog("认证成功（安全通道已建立）")
                 authTimer?.cancel()
+                authProbe?.cancel()
             case .authFailure(let reason):
                 ready = false
                 authText = "认证失败：\(reason)"
