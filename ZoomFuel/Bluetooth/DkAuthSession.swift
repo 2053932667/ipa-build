@@ -227,7 +227,7 @@ final class DkAuthSession {
             cipher = v
             note("AUTH：收到裸密文 \(v.count) 字节")
         } else {
-            note("AUTH：数据长度异常 \(v.count) 字节（前 8 字节 \(DkHex.string(v.prefix(8))））")
+            note("AUTH：数据长度异常 \(v.count) 字节，前 8 字节 \(DkHex.string(v.prefix(8)))")
             return nil
         }
         guard let plain = DkAes.cbc(cipher, key: key, iv: iv, encrypt: false) else {
