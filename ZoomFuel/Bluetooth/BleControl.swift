@@ -126,18 +126,23 @@ final class BleControl: ObservableObject {
     private func scheduleRetryScan(after seconds: Double = 3) {
         guard autoMode else { return }
         retryTask?.cancel()
-        // 失败越多次间隔越长，避免一直扫描耗电、日志刷屏（最长 15s）
         autoAttempts += 1
-        let delay = min(seconds + Double(autoAttempts) * 2.0, 15.0)
+        // 有记忆车辆时直接重连同一台车：扫描一轮要 3~5s，容易错过车端只维持几秒的握手窗口
+        let fast = savedPeerAvailable
+        let delay = fast ? min(seconds, 2.0) : min(seconds + Double(autoAttempts) * 2.0, 15.0)
         retryTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self, self.autoMode, !self.isConnected else { return }
-            // 蓝牙关着/没授权时重扫没有意义，避免日志刷屏
+            // 蓝牙关着/没授权时重试没有意义，避免日志刷屏
             switch self.linkState {
             case .poweredOff, .unauthorized: return
             default: break
             }
-            self.scan()
+            if self.savedPeerAvailable {
+                self.reconnectSaved()
+            } else {
+                self.scan()
+            }
         }
     }
 
@@ -195,14 +200,14 @@ final class BleControl: ObservableObject {
                 self.appendLog("认证超时")
             }
         }
-        // 车端有时连上后先推一帧加密通知、迟迟不下发 GPD；等 5s 没动静就断开重连，
+        // 车端有时连上后先推一帧加密通知、迟迟不下发 GPD；等 8s 没动静就断开重连，
         // 重新连上后车端大概率会按正常顺序发 GPD，这是实测最容易拿到认证机会的方式
         authProbe?.cancel()
         authProbe = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard let self, self.authSeq == seq, case .connected = self.linkState,
                   !self.ready, let s = self.session, s.state == 0 else { return }
-            self.appendLog("车端 5s 内没发起 GPD，断开重连")
+            self.appendLog("车端 8s 内没发起 GPD，断开重连")
             self.link.disconnect()
             self.scheduleRetryScan(after: 2)
         }

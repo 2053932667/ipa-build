@@ -207,6 +207,13 @@ enum DkFrame {
         tlv("00", intBytes(code, 1))
     }
 
+    /// 判明文是否是「0x80 + 补零」的合法填充（用于认证前加密帧的试解校验）
+    static func looksPadded(_ data: Data) -> Bool {
+        guard data.count >= 2 else { return false }
+        guard let idx = data.lastIndex(where: { $0 != 0 }) else { return false }
+        return data[idx] == 0x80
+    }
+
     /// padForAes：补 0x80，再补 0x00 到 16 的整数倍
     static func pad(_ data: Data) -> Data {
         var out = data

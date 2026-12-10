@@ -93,10 +93,9 @@ final class DkAuthSession {
         if head.encrypt == DkFrame.encYes {
             guard state == 3 || state == 4 else {
                 multi.removeAll()
-                // 认证前车端会先推一帧加密通知（此时会话密钥还没协商），回 status 会被车端当作失败断开，
-                // 这里静默忽略，继续等它下发 GPD
-                note("认证前的加密帧 \(head.body.count) 字节，静默忽略")
-                return DkReaction(handled: true)
+                // 认证前车端会连推同一个 48 字节加密帧（约每秒一次），说明它在等应答。
+                // 真正的 sessionKey 还没协商出来，先拿 dKey 当静态密钥试解，解出来就按 3/3 回。
+                return preAuthEncrypted(head.body)
             }
             guard let plain = decrypt(body) else {
                 return DkReaction(handled: false)
@@ -118,6 +117,33 @@ final class DkAuthSession {
             return handleNotification(messageId: messageId, commandId: commandId, payload: payload)
         default:
             return DkReaction(writes: plainWrites(messageId, commandId, DkFrame.status(2)), handled: true)
+        }
+    }
+
+    /// 认证前收到的加密帧（48 字节 = 3 个 AES 块，车端每秒重发）。
+    /// 官方 APK 的处理是「不尝试解密，直接回 1/1 + status 8」，车端随即回 3/3 通知并结束本会话；
+    /// 客户端再连一次，车端才会按正常顺序下发 GPD。我们照抄这个动作，只是额外记一条诊断日志。
+    private func preAuthEncrypted(_ body: Data) -> DkReaction {
+        note("认证前的加密帧 \(body.count) 字节，按 APK 口径回 status 8")
+        probePreAuth(body)
+        return DkReaction(writes: plainWrites(1, 1, DkFrame.status(8)), handled: true)
+    }
+
+    /// 纯诊断：用 dKey 配几种常见 IV 试解，只为在日志里多一条线索，不影响回包。
+    private func probePreAuth(_ body: Data) {
+        guard body.count % 16 == 0, !body.isEmpty else { return }
+        let zero = Data(repeating: 0, count: 16)
+        let variants: [(String, Data)] = [
+            ("全零IV", zero),
+            ("dKey作IV", material.dKey),
+            ("首16字节", Data(body.prefix(16))),
+            ("末16字节", Data(body.suffix(16))),
+        ]
+        for (name, iv) in variants {
+            guard let p = DkAes.cbc(body, key: material.dKey, iv: iv, encrypt: false) else { continue }
+            guard let first = p.first, first >= 1, first <= 3, DkFrame.looksPadded(p) else { continue }
+            note("dKey/\(name) 可解：\(DkHex.string(p))")
+            return
         }
     }
 
