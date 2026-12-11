@@ -19,7 +19,7 @@ struct DkKeyMaterial {
 enum DkEvent {
     case authSuccess
     case authFailure(String)
-    /// RKE 回执：0 成功；其余见 APK（4 钥匙过期 / 7 黑名单 / 104 车端拒绝）
+    /// RKE 回执码，与 APK DkAuthSession 常量一致：1=成功（RKE_OK）、104=SecOC 校验未过、106=回执解析失败、107=超时
     case rkeResult(Int)
 }
 
@@ -34,6 +34,12 @@ struct DkReaction {
 /// 车端下发 GPD(80CA0000) → 回 77 证书块；车端下发 AUTH(80800000) → 回 SHA256(9F37) 密文；
 /// 之后所有指令走加密帧（AES-CBC/NoPadding，sessionKey/sessionIv 由 dKey 派生）。
 final class DkAuthSession {
+    /// 车端 RKE 回执码（对照 APK：RKE_OK=1 / RKE_SECOC_ERROR=104 / RKE_PARSE_ERROR=106 / RKE_TIMEOUT=107）
+    static let rkeOk = 1
+    static let rkeSecocError = 104
+    static let rkeParseError = 106
+    static let rkeTimeout = 107
+
     private let material: DkKeyMaterial
     private var mtu: Int
 
@@ -312,14 +318,14 @@ final class DkAuthSession {
         note("RKE 回执原始 \(DkHex.string(payload))")
         guard let tag71 = findRkeBlock(in: payload) else {
             note("回执里没有 71 块，按已执行处理")
-            return DkReaction(events: [.rkeResult(0)], handled: true)
+            return DkReaction(events: [.rkeResult(Self.rkeOk)], handled: true)
         }
         guard let r = parseRkeResult(tag71) else {
             note("71 块结构未识别，按已执行处理")
-            return DkReaction(events: [.rkeResult(0)], handled: true)
+            return DkReaction(events: [.rkeResult(Self.rkeOk)], handled: true)
         }
         let rb = [UInt8](r)
-        guard !rb.isEmpty else { return DkReaction(events: [.rkeResult(105)], handled: true) }
+        guard !rb.isEmpty else { return DkReaction(events: [.rkeResult(Self.rkeParseError)], handled: true) }
         if rb[0] != 6 {
             let code = rb.count > 3 ? Int(rb[3]) : 0
             return DkReaction(events: [.rkeResult(code)], handled: true)

@@ -361,12 +361,19 @@ final class BleControl: ObservableObject {
             link.write(frames)
             let result = await waitRke(seconds: 3)
             if let r = result {
-                if r == 0 {
+                // 车端成功码是 1（APK RKE_OK=1），老版本把它当失败才会出现“已执行却报拒绝”
+                if r <= DkAuthSession.rkeOk {
                     DkKeyStore.shared.decrementOffline()
                     offlineLeft = DkKeyStore.shared.offlineLeft
                     return (true, "蓝牙指令已执行（剩余离线次数 \(offlineLeft)）")
                 }
-                if r == 104 { continue }
+                if r == DkAuthSession.rkeSecocError { continue }
+                if r == DkAuthSession.rkeParseError {
+                    return (false, "车端回执未识别，指令多半已下发，请看一眼车")
+                }
+                if r == DkAuthSession.rkeTimeout {
+                    return (false, "车端回执超时，指令可能已执行")
+                }
                 return (false, "车端拒绝 code=\(r)" + (r == 4 ? "（钥匙已过期）" : (r == 7 ? "（钥匙在黑名单）" : "")))
             }
             appendLog("第 \(attempt + 1) 次无回执，重发")
