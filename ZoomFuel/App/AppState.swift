@@ -483,7 +483,20 @@ final class AppState: ObservableObject {
 
     /// 回到前台/首屏出现时补发一次：哪怕车况是缓存的，也要确保小组件有数据
     func publishWidgetFromCache() {
-        guard let v = vehicle else { return }
+        // 先把凭据写进去：即使还没拉到车况，小组件上的按钮也能直接控车
+        if creds.hasCar {
+            WidgetBridge.publishCredentials(carToken: creds.carToken,
+                                            communityToken: creds.communityToken,
+                                            carId: creds.carId,
+                                            vin: creds.vin,
+                                            phone: creds.phone,
+                                            deviceId: creds.deviceId,
+                                            plate: creds.plate)
+        }
+        guard let v = vehicle else {
+            WidgetCenter.shared.reloadAllTimelines()
+            return
+        }
         WidgetBridge.publish(soc: v.soc,
                              evRange: v.evRange,
                              fuelLiters: v.fuelLiters,

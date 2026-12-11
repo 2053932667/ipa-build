@@ -14,20 +14,10 @@ enum WidgetBridge {
 
     /// App Group 到底通不通。
     /// 不能用 UserDefaults 写探针判断：没有 entitlement 时 UserDefaults(suiteName:)
-    /// 照样返回一个对象，只是写进 App 自己的沙箱，探针永远「成功」= 假阳性（r37 就是这样误报的）。
-    /// 只有签名真带了 application-groups，containerURL 才不为 nil，App 和扩展各进程都能准确判断。
+    /// 照样返回一个对象，只是写进 App 自己的沙箱，探针永远「成功」= 假阳性（r37 就是被它骗了）。
+    /// 只有签名真带了 application-groups，containerURL 才不为 nil，App 和扩展各自的判断都准。
     static var groupAvailable: Bool {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil
-    }
-
-    /// 小组件进程心跳：扩展每次取时间线就写一次，App 侧据此判断扩展有没有真跑起来
-    static func beat() {
-        store.set(Date().timeIntervalSince1970, forKey: "zoom.widget.beat")
-    }
-
-    static var widgetBeat: Date {
-        let t = store.double(forKey: "zoom.widget.beat")
-        return t > 0 ? Date(timeIntervalSince1970: t) : .distantPast
     }
 
     struct Diagnosis {
@@ -37,8 +27,6 @@ enum WidgetBridge {
         var locked: Bool?
         var canControl = false
         var lastAction = ""
-        /// 小组件扩展最近一次刷新时间线的时间；为 distantPast 说明扩展没跑过或读不到同一份存储
-        var widgetBeat = Date.distantPast
     }
 
     static func diagnose() -> Diagnosis {
@@ -50,7 +38,6 @@ enum WidgetBridge {
         d.locked = s.locked
         d.canControl = s.canControl
         d.lastAction = s.lastAction
-        d.widgetBeat = widgetBeat
         return d
     }
 
@@ -95,6 +82,28 @@ enum WidgetBridge {
         s.targetTemp = targetTemp
         s.updatedAt = Date()
         if s.carToken != carToken {
+            s.carToken = carToken
+            s.carTokenAt = Date()
+        }
+        s.communityToken = communityToken
+        s.carId = carId
+        s.vin = vin
+        s.phone = phone
+        s.deviceId = deviceId
+        s.plate = plate
+        save(s)
+    }
+
+    /// 只同步凭据（还没拿到车况时）：小组件上的按钮至少能直接控车
+    static func publishCredentials(carToken: String,
+                                   communityToken: String,
+                                   carId: String,
+                                   vin: String,
+                                   phone: String,
+                                   deviceId: String,
+                                   plate: String) {
+        var s = load()
+        if !carToken.isEmpty, s.carToken != carToken {
             s.carToken = carToken
             s.carTokenAt = Date()
         }

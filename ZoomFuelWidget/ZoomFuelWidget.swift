@@ -45,15 +45,13 @@ struct QuickProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (QuickEntry) -> Void) {
-        WidgetBridge.beat()
         completion(QuickEntry(date: .now, state: WidgetBridge.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<QuickEntry>) -> Void) {
-        WidgetBridge.beat()
         let entry = QuickEntry(date: .now, state: WidgetBridge.load())
-        // 车况由 App 主动 push 刷新；这里只做个兜底，15 分钟看一次
-        let next = Date().addingTimeInterval(15 * 60)
+        // 车况由 App 主动 push 刷新；这里只做个兜底，10 分钟看一次
+        let next = Date().addingTimeInterval(10 * 60)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 }
@@ -65,7 +63,6 @@ struct ZoomFuelQuickWidget: Widget {
         StaticConfiguration(kind: WidgetBridge.widgetKind, provider: QuickProvider()) { entry in
             WidgetQuickView(entry: entry)
                 .containerBackground(WTheme.bg, for: .widget)
-                .widgetURL(URL(string: "zoomfuel://home"))
         }
         .configurationDisplayName("快捷控车")
         .description("看到电量续航，点一下就解锁/锁车/开空调，不用打开 App。")
@@ -80,38 +77,13 @@ struct WidgetQuickView: View {
 
     var body: some View {
         Group {
-            // 扩展进程自己判断 App Group：读不到共享容器时给一张明确的提示卡，
-            // 而不是让用户对着一块空白猜（r37 就是空白，什么信息都没有）
-            if !WidgetBridge.groupAvailable {
-                NoSharedView()
-            } else {
-                switch family {
-                case .systemMedium: MediumView(entry: entry)
-                default: SmallView(entry: entry)
-                }
+            switch family {
+            case .systemMedium: MediumView(entry: entry)
+            default: SmallView(entry: entry)
             }
         }
-    }
-}
-
-/// 共享容器不可用时的兜底页：不留白，说清原因 + 引导打开 App
-private struct NoSharedView: View {
-    var body: some View {
-        VStack(spacing: 5) {
-            Image(systemName: "car.side.fill")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(WTheme.accent)
-            Text("小组件读不到车况")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(WTheme.text)
-            Text("App Group 未生效 · 点此打开 App")
-                .font(.system(size: 9))
-                .foregroundStyle(WTheme.sub)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 没数据时点一下直接打开 App 同步
+        .widgetURL(URL(string: "zoomfuel://home"))
     }
 }
 
@@ -215,6 +187,21 @@ private struct ActionNote: View {
     }
 }
 
+// MARK: - 自检（只在没数据时出现，用来分辨「扩展没权限」还是「App 没写」）
+
+private struct SelfCheck: View {
+    let state: WidgetCarState
+
+    var body: some View {
+        if state.updatedAt == .distantPast {
+            let groupOK = WidgetBridge.groupAvailable
+            Text(groupOK ? "共享✓ 数据✗" : "共享✗ 无权限")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(WTheme.amber)
+        }
+    }
+}
+
 // MARK: - 小尺寸
 
 private struct SmallView: View {
@@ -227,13 +214,14 @@ private struct SmallView: View {
                 Text(s.updatedAt > .distantPast ? "\(s.soc)%" : "--")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(WTheme.text)
-                Text(s.updatedAt > .distantPast ? "\(s.evRange)km" : "点开App同步")
+                Text(s.updatedAt > .distantPast ? "\(s.evRange)km" : "未同步")
                     .font(.system(size: 10))
                     .foregroundStyle(WTheme.sub)
                 Spacer(minLength: 0)
                 LockBadge(locked: s.locked)
             }
             ActionNote(state: s)
+            SelfCheck(state: s)
             HStack(spacing: 5) {
                 IntentTile(action: quickActions[0], compact: true)
                 IntentTile(action: quickActions[1], compact: true)
@@ -270,7 +258,7 @@ private struct MediumView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(WTheme.sub)
                 } else {
-                    Text("点开 App 同步一次")
+                    Text(WidgetBridge.groupAvailable ? "共享✓ 数据✗" : "共享✗ 无权限")
                         .font(.system(size: 9))
                         .foregroundStyle(WTheme.amber)
                 }
