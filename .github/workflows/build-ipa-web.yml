@@ -1,0 +1,194 @@
+# 由服务器 worker.sh 通过 workflow_dispatch 触发，参数来自网页表单
+# 必须存在于仓库默认分支，worker.sh 会自动把它提交上去
+#
+# 支持三种工程形态：
+#   1. 已有 .xcworkspace / .xcodeproj（标准 Xcode 工程 / CocoaPods）
+#   2. 只有 project.yml（XcodeGen 工程，自动生成后再编译）
+#   3. 只有 Package.swift 的 SPM 库（本 workflow 不处理，需自行改造）
+#
+# 本版改动（相对原版）：
+#   A. 支持「仓库里只有一个源码 zip」的形态：没有 project.yml 时自动解包
+#   B. 去掉 CODE_SIGN_ENTITLEMENTS=""，否则 App Group 会被清空，桌面小组件读不到车况
+#   C. 新增 ad-hoc 签名步骤，把 .entitlements 写进 .app 和 .appex，
+#      Sideloadly 自签时才能识别 App Groups
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_dir:
+        description: '工程目录（相对仓库根，如 . 或 ios）'
+        required: true
+        default: '.'
+      scheme:
+        description: 'Scheme 名'
+        required: true
+      configuration:
+        description: 'Release 或 Debug'
+        required: true
+        default: 'Release'
+      ref_tag:
+        description: '任务标记（服务器传的 job id）'
+        required: false
+        default: ''
+
+concurrency:
+  group: ios-web-${{ inputs.ref_tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打印工具链与参数
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos --show-sdk-version
+          echo "project_dir   : ${{ inputs.project_dir }}"
+          echo "scheme        : ${{ inputs.scheme }}"
+          echo "configuration : ${{ inputs.configuration }}"
+          echo "ref_tag       : ${{ inputs.ref_tag }}"
+
+      - name: 解包源码（仓库里只放了 zip 的情况）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          if [ ! -f project.yml ] && [ ! -d *.xcodeproj ] 2>/dev/null; then
+            ZIP=$(ls -1 *.zip 2>/dev/null | head -n1 || true)
+            if [ -n "$ZIP" ]; then
+              echo "没有工程文件，发现 $ZIP，先解包"
+              rm -rf ZoomFuel ZoomFuelWidget Shared project.yml ZoomFuel.xcodeproj
+              unzip -q -o "$ZIP" -d .
+            fi
+          fi
+          ls -la
+
+      - name: 查看工程目录内容
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          ls -la
+          echo "--- 查找工程文件 ---"
+          ls -d *.xcodeproj *.xcworkspace project.yml Podfile Package.swift 2>/dev/null || echo "未发现工程描述文件"
+
+      - name: 生成 Xcode 工程（XcodeGen）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          # 有 project.yml 就重新生成：仓库里残留的旧 .xcodeproj 可能缺少新 target（比如小组件）
+          if [ -f project.yml ]; then
+            echo "检测到 project.yml，用 XcodeGen 生成"
+            if ! command -v xcodegen >/dev/null 2>&1; then
+              brew install xcodegen
+            fi
+            xcodegen --version
+            rm -rf *.xcodeproj
+            xcodegen generate
+          else
+            echo "无 project.yml，沿用已有工程"
+          fi
+          echo "--- 生成后 ---"
+          ls -d *.xcodeproj *.xcworkspace 2>/dev/null || true
+
+      - name: 安装 CocoaPods 依赖
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          if [ -f Podfile ]; then
+            sudo gem install cocoapods --no-document
+            pod install --repo-update
+          fi
+
+      - name: 列出可用 scheme（排错用）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set +e
+          WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v 'project.xcworkspace' | head -n1)
+          if [ -n "$WS" ]; then
+            xcodebuild -list -workspace "$WS"
+          else
+            xcodebuild -list -project "$(ls -d *.xcodeproj | head -n1)"
+          fi
+          exit 0
+
+      - name: 识别 workspace 或 project
+        id: target
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v 'project.xcworkspace' | head -n1 || true)
+          PJ=$(ls -d *.xcodeproj 2>/dev/null | head -n1 || true)
+          if [ -n "$WS" ]; then
+            echo "flag=-workspace $WS" >> "$GITHUB_OUTPUT"
+            echo "使用 workspace: $WS"
+          elif [ -n "$PJ" ]; then
+            echo "flag=-project $PJ" >> "$GITHUB_OUTPUT"
+            echo "使用 project: $PJ"
+          else
+            echo "::error::工程目录下找不到 .xcworkspace / .xcodeproj，也没有可用的 project.yml"
+            exit 1
+          fi
+
+      - name: 编译（未签名）
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -o pipefail
+          # 注意：这里不能再写 CODE_SIGN_ENTITLEMENTS=""，
+          # 否则 target 里配的 App Group 会被清空，小组件拿不到共享数据
+          xcodebuild build \
+            ${{ steps.target.outputs.flag }} \
+            -scheme "${{ inputs.scheme }}" \
+            -configuration "${{ inputs.configuration }}" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log
+
+      # 把 entitlements 写进二进制：只做 ad-hoc 签名，不涉及证书，真正的签名仍交给 Sideloadly
+      - name: 写入 entitlements（ad-hoc）
+        if: success()
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set +e
+          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          [ -n "$APP" ] || { echo "没找到 .app"; exit 0; }
+          for EXT in "$APP"/PlugIns/*.appex; do
+            [ -e "$EXT" ] || continue
+            NAME=$(basename "$EXT" .appex)
+            if [ -f "$NAME/$NAME.entitlements" ]; then
+              codesign --force --sign - --timestamp=none --entitlements "$NAME/$NAME.entitlements" "$EXT"
+            fi
+          done
+          TOP=$(basename "$APP" .app)
+          if [ -f "$TOP/$TOP.entitlements" ]; then
+            codesign --force --sign - --timestamp=none --entitlements "$TOP/$TOP.entitlements" "$APP"
+          fi
+          echo "--- 校验 ---"
+          codesign -d --entitlements :- "$APP" 2>/dev/null | head -30
+
+      - name: 打包成未签名 IPA
+        working-directory: ${{ inputs.project_dir }}
+        run: |
+          set -e
+          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          if [ -z "$APP" ]; then
+            echo "::error::没有找到 .app 产物，检查 Scheme 是否填对"
+            exit 1
+          fi
+          NAME=$(basename "$APP" .app)
+          rm -rf out Payload
+          mkdir -p out Payload
+          cp -R "$APP" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload "out/${NAME}-unsigned.ipa"
+          ls -lh out
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-unsigned
+          path: ${{ inputs.project_dir }}/out/*.ipa
+          retention-days: 3
+          if-no-files-found: error
