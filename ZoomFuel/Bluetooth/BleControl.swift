@@ -358,11 +358,14 @@ final class BleControl: ObservableObject {
             if frames.isEmpty {
                 return (false, "组帧失败（会话密钥缺失）")
             }
+            // 清掉上一轮残留的回执，避免把上一条指令的结果当成这一条的
+            pendingRke = nil
             link.write(frames)
             let result = await waitRke(seconds: 3)
             if let r = result {
-                // 车端成功码是 1（APK RKE_OK=1），老版本把它当失败才会出现“已执行却报拒绝”
-                if r <= DkAuthSession.rkeOk {
+                appendLog("RKE 结果码 \(r)（1/0 = 成功）")
+                // APK：RKE_OK=1。0 是「无错误」的同义码，一并当成功。
+                if r == DkAuthSession.rkeOk || r == 0 {
                     DkKeyStore.shared.decrementOffline()
                     offlineLeft = DkKeyStore.shared.offlineLeft
                     return (true, "蓝牙指令已执行（剩余离线次数 \(offlineLeft)）")
@@ -374,7 +377,7 @@ final class BleControl: ObservableObject {
                 if r == DkAuthSession.rkeTimeout {
                     return (false, "车端回执超时，指令可能已执行")
                 }
-                return (false, "车端拒绝 code=\(r)" + (r == 4 ? "（钥匙已过期）" : (r == 7 ? "（钥匙在黑名单）" : "")))
+                return (false, "车端未确认这次操作（码 \(r)），若车已动作就是回执码差异，请看一眼车" + (r == 4 ? "；钥匙已过期" : (r == 7 ? "；钥匙在黑名单" : "")))
             }
             appendLog("第 \(attempt + 1) 次无回执，重发")
         }

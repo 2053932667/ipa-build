@@ -327,7 +327,12 @@ final class DkAuthSession {
         let rb = [UInt8](r)
         guard !rb.isEmpty else { return DkReaction(events: [.rkeResult(Self.rkeParseError)], handled: true) }
         if rb[0] != 6 {
-            let code = rb.count > 3 ? Int(rb[3]) : 0
+            // 结果块首字节本身就是状态：01 = 成功（APK 的 RKE_OK）。
+            // 早前只看第 4 字节，把「已执行」误报成「车端拒绝 code=1」。
+            if rb[0] == 1 || rb[0] == 0 {
+                return DkReaction(events: [.rkeResult(Self.rkeOk)], handled: true)
+            }
+            let code = rb.count > 3 ? Int(rb[3]) : Int(rb[0])
             return DkReaction(events: [.rkeResult(code)], handled: true)
         }
         // 车端仍在执行（0x06 且第 7 字节非 0）：等下一帧，不当作失败
