@@ -47,10 +47,26 @@ struct CarTabView: View {
         )
         .refreshable { await state.refreshVehicle() }
         .screenBackground()
-        .task { await autoBle() }
+        // 进首页（含切回车辆 Tab、冷启动）先拉一次车况，再接管蓝牙
+        .task {
+            await state.refreshVehicle()
+            state.startAutoSync()
+            await autoBle()
+        }
         .onChange(of: scenePhase) { _, phase in
-            // 回到前台且没连上就再扫一次，车机休眠后重连靠这个
-            if phase == .active, !ble.isConnected { Task { await autoBle() } }
+            switch phase {
+            case .active:
+                // 回到前台：车况可能已经变了，立刻拉一次；没连上车就再连
+                Task {
+                    await state.refreshVehicle()
+                    state.startAutoSync()
+                    if !ble.isConnected { await autoBle() }
+                }
+            case .background:
+                state.stopAutoSync()
+            default:
+                break
+            }
         }
         .onChange(of: state.dkUserId) { _, uid in
             // 车辆详情回来后才有 32 位 iov userId，这时才补下载钥匙
@@ -108,13 +124,14 @@ struct CarTabView: View {
 
     private var hero: some View {
         ZStack(alignment: .topTrailing) {
+            // 车图垫在文字下层，右侧能量条再留出内边距，避免数字被车头压住
+            heroCar.padding(.top, 44 * scale)
             VStack(alignment: .leading, spacing: 0) {
                 headerBlock
                 rangeBlock
                 energyBlock
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            heroCar.padding(.top, 60 * scale)
         }
     }
 
@@ -220,7 +237,9 @@ struct CarTabView: View {
                           range: "\(v?.fuelRange ?? 0)km")
             }
         }
-        .padding(.horizontal, 22 * scale)
+        .padding(.leading, 22 * scale)
+        // 右侧给车图让位：车图左边缘大约在 x=177，这里再留一点安全距离
+        .padding(.trailing, 74 * scale)
         .padding(.top, 6 * scale)
     }
 
@@ -253,13 +272,14 @@ struct CarTabView: View {
         }
     }
 
-    /// 车图只露车头，整体压在右上角
+    /// 车图只露车头，整体压在右上角（缩小并上移，让出能量条的位置）
     private var heroCar: some View {
         Image(state.paint.asset)
             .resizable()
             .scaledToFit()
-            .frame(height: 133 * scale)
-            .frame(width: 216 * scale, alignment: .leading)
+            .frame(height: 118 * scale)
+            .frame(width: 196 * scale, alignment: .leading)
+            .opacity(0.95)
             .clipped()
             .mask(
                 LinearGradient(stops: [
@@ -282,6 +302,12 @@ struct CarTabView: View {
                 .font(Theme.caption(11 * scale))
                 .foregroundStyle(Theme.textSecondary)
             Spacer()
+            if !state.lastControlChannel.isEmpty {
+                Text("最近：\(state.lastControlChannel)")
+                    .font(Theme.caption(10 * scale))
+                    .foregroundStyle(Theme.textTertiary)
+                Text("·").font(Theme.caption(10 * scale)).foregroundStyle(Theme.textTertiary)
+            }
             Text("同步于 \(syncShort)")
                 .font(Theme.caption(11 * scale))
                 .foregroundStyle(Theme.textTertiary)
@@ -357,13 +383,24 @@ struct CarTabView: View {
         if ble.ready { bleRow } else { quickRow }
     }
 
+    /// 一个键切解闭锁：锁着就解，开着就锁；蓝牙通道可用时优先走蓝牙
+    private func toggleLock() {
+        let locked = v?.doorsLocked == true
+        if ble.ready {
+            Task { await state.blePerform(locked ? "unlockCar" : "lockCar",
+                                          label: locked ? "解锁" : "锁车") }
+        } else {
+            Task { await state.perform(locked ? "UnLockDoor" : "LockDoor") }
+        }
+    }
+
     private var bleRow: some View {
         HStack(spacing: 0) {
-            QuickCircle(title: "解锁", icon: "lock.open.fill", busy: ble.busy) {
-                Task { await state.blePerform("unlockCar", label: "解锁") }
-            }
-            QuickCircle(title: "锁车", icon: "lock.fill", busy: ble.busy) {
-                Task { await state.blePerform("lockCar", label: "锁车") }
+            QuickCircle(title: (v?.doorsLocked == false) ? "锁车" : "解锁",
+                        icon: (v?.doorsLocked == false) ? "lock.fill" : "lock.open.fill",
+                        active: v?.doorsLocked == false,
+                        busy: ble.busy) {
+                toggleLock()
             }
             QuickCircle(title: "尾门", icon: "car.rear", active: v?.trunkOpen == true, busy: ble.busy) {
                 Task { await state.blePerform("openTrunk", label: "开尾门") }
@@ -389,16 +426,12 @@ struct CarTabView: View {
 
     private var quickRow: some View {
         HStack(spacing: 0) {
-            QuickCircle(title: lockTitle,
-                        icon: lockIcon,
+            // 解闭锁合成一个键：已锁 → 解锁，未锁 → 上锁
+            QuickCircle(title: (v?.doorsLocked == false) ? "锁车" : "解锁",
+                        icon: (v?.doorsLocked == false) ? "lock.fill" : "lock.open.fill",
                         active: v?.doorsLocked == false,
                         busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
-                guard let locked = v?.doorsLocked else { showAll = true; return }
-                if locked {
-                    confirmUnlock = true
-                } else {
-                    Task { await state.perform("LockDoor") }
-                }
+                toggleLock()
             }
             QuickCircle(title: "空调", icon: "wind",
                         active: v?.climateOn == true,

@@ -4,6 +4,11 @@ import SwiftUI
 struct ZoomFuelApp: App {
     @StateObject private var state = AppState.shared
 
+    init() {
+        // 冷启动先申请网络权限，别等用户点「获取验证码」时才弹窗
+        NetworkWarmup.trigger()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootGate()
@@ -44,5 +49,7 @@ struct RootGate: View {
         .sheet(item: $state.bindPrompt) { prompt in
             BindSheet(prompt: prompt).environmentObject(state)
         }
+        // 每次回到 App 都补一次网络预热（上次没连上时不重复弹窗，只重试）
+        .onAppear { NetworkWarmup.trigger() }
     }
 }

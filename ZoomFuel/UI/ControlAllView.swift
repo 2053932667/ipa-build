@@ -4,10 +4,21 @@ import SwiftUI
 /// 顶部车辆概览 → 车门 → 车窗 → 遮阳帘 → 尾门 → 寻车 →（折叠）更多指令。
 struct ControlAllView: View {
     @EnvironmentObject private var state: AppState
+    @ObservedObject private var ble = BleControl.shared
     @Environment(\.dismiss) private var dismiss
     var asTab: Bool = false
     @State private var editing: ControlCommand?
     @State private var showMore = false
+    @State private var channel: Channel = .cloud
+
+    /// 两个控车通道：云端（任何时候都能用）与蓝牙近场（连上并认证后可用）
+    enum Channel: String, CaseIterable, Identifiable {
+        case cloud = "云端控车"
+        case bluetooth = "蓝牙控车"
+        var id: String { rawValue }
+        var icon: String { self == .cloud ? "icloud" : "dot.radiowaves.left.and.right" }
+        var short: String { self == .cloud ? "云端" : "蓝牙" }
+    }
 
     init(asTab: Bool = false) {
         self.asTab = asTab
@@ -40,28 +51,144 @@ struct ControlAllView: View {
         ScrollView {
             VStack(spacing: 12) {
                 if asTab { titleRow }
-                overview
-                lockCard
-                windowCard
-                shadeTrunkSection
-                findCard
-                BlePanel().environmentObject(state)
-                moreCard
+                channelSwitch
+                if channel == .cloud {
+                    overview
+                    lockCard
+                    windowCard
+                    shadeTrunkSection
+                    findCard
+                    moreCard
+                } else {
+                    BlePanel().environmentObject(state)
+                    bleQuickCard
+                }
                 Spacer(minLength: asTab ? 96 : 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
         }
         .screenBackground()
+        .animation(.easeOut(duration: 0.2), value: channel)
     }
 
     private var titleRow: some View {
         HStack {
             Text("全部车控").font(Theme.title(24)).foregroundStyle(Theme.text)
             Spacer()
-            Text("云端直连").font(Theme.caption(11)).foregroundStyle(Theme.textTertiary)
+            Text(channel == .cloud ? "云端直连" : (ble.ready ? "近场已认证" : "近场未认证"))
+                .font(Theme.caption(11))
+                .foregroundStyle(ble.ready && channel == .bluetooth ? Theme.energy : Theme.textTertiary)
         }
         .padding(.bottom, 2)
+    }
+
+    /// 两个通道页签：云端 / 蓝牙
+    private var channelSwitch: some View {
+        HStack(spacing: 4) {
+            ForEach(Channel.allCases) { c in
+                Button {
+                    channel = c
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: c.icon)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(c.short).font(Theme.headline(14))
+                        if c == .bluetooth {
+                            Circle()
+                                .fill(ble.ready ? Theme.energy
+                                      : (ble.isConnected ? Theme.warn : Theme.textTertiary))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .foregroundStyle(channel == c ? Theme.text : Theme.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(channel == c ? Theme.cardHi : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.04))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.stroke, lineWidth: 0.8)
+                )
+        )
+    }
+
+    // MARK: - 蓝牙页：近场快捷控车
+
+    private struct BleAction: Identifiable {
+        let id = UUID()
+        let title: String
+        let icon: String
+        let code: String
+        var highlight: Bool = false
+    }
+
+    private var bleActions: [BleAction] {
+        let locked = v?.doorsLocked
+        return [
+            BleAction(title: locked == true ? "解锁" : "锁车",
+                      icon: locked == true ? "lock.open.fill" : "lock.fill",
+                      code: locked == true ? "unlockCar" : "lockCar",
+                      highlight: true),
+            BleAction(title: "开尾门", icon: "car.rear", code: "openTrunk"),
+            BleAction(title: "关尾门", icon: "car.rear.fill", code: "closeTrunk"),
+            BleAction(title: "关窗", icon: "arrow.up.to.line", code: "raiseWindow"),
+            BleAction(title: "降窗", icon: "arrow.down.to.line", code: "downWindow"),
+            BleAction(title: "寻车", icon: "light.beacon.max", code: "searchCar"),
+        ]
+    }
+
+    private var bleQuickCard: some View {
+        ZoomCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("近场快控").font(Theme.headline(15)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Text(ble.ready ? "已认证 · 无需网络" : "连上并认证后可用")
+                        .font(Theme.caption(11))
+                        .foregroundStyle(ble.ready ? Theme.energy : Theme.textTertiary)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
+                                    GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(bleActions) { a in
+                        Button {
+                            Task { await state.blePerform(a.code, label: a.title) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: a.icon)
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text(a.title).font(Theme.body(15))
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(a.highlight ? Theme.accent : Theme.text)
+                            .padding(.horizontal, 14)
+                            .frame(height: 52)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(a.highlight ? Theme.accent.opacity(0.12) : Theme.cardHi)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!ble.ready || ble.busy)
+                        .opacity(ble.ready ? 1 : 0.5)
+                    }
+                }
+                Text("蓝牙控车不受车机休眠影响，车门解闭锁、尾门、车窗、寻车都走这条通道；发出后下方会立刻给出回执提示，车况也会自动补拉几次。")
+                    .font(Theme.caption(10))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - 概览
@@ -141,25 +268,22 @@ struct ControlAllView: View {
 
     private var lockCard: some View {
         let locked = v?.doorsLocked
-        let unlocking = state.isRunning("UnLockDoor")
-        let locking = state.isRunning("LockDoor")
+        let busy = state.isRunning("UnLockDoor") || state.isRunning("LockDoor")
+        // 一个按钮搞定解闭锁：已锁时显示「解锁」，未锁时显示「锁车」
+        let willUnlock = (locked != false)
         return card(title: "车门",
                     status: lockText,
                     statusTint: locked == true ? Theme.energy
                               : (locked == false ? Theme.warn : Theme.textTertiary),
-                    subtitle: locked == true ? "已锁车 · 四门已锁"
-                            : (locked == false ? "离车记得锁车" : "本次车况没返回锁车字段")) {
-            HStack(spacing: 8) {
-                SpinnerButton(title: "解锁", tint: Theme.text, filled: false,
-                              busy: unlocking,
-                              enabled: unlocking || !state.controlBusy) {
-                    Task { await state.perform("UnLockDoor") }
-                }
-                SpinnerButton(title: "锁车", tint: Theme.accent,
-                              busy: locking,
-                              enabled: locking || !state.controlBusy) {
-                    Task { await state.perform("LockDoor") }
-                }
+                    subtitle: locked == true ? "已锁车 · 点一下就解锁"
+                            : (locked == false ? "未锁车 · 点一下就上锁" : "锁车状态未上报，按上次结果判断")) {
+            SpinnerButton(title: willUnlock ? "解锁车门" : "锁车",
+                          tint: willUnlock ? Theme.text : Theme.accent,
+                          filled: !willUnlock,
+                          busy: busy,
+                          enabled: busy || !state.controlBusy,
+                          height: 52) {
+                Task { await state.perform(willUnlock ? "UnLockDoor" : "LockDoor") }
             }
         }
     }

@@ -50,13 +50,31 @@ final class BleControl: ObservableObject {
     private var retryTask: Task<Void, Never>?
 
     private let peerKey = "zoom.ble.peerid"
+    private let peerNameKey = "zoom.ble.peername"
+    /// 上一次是否认证成功过：成功过的车掉线后 0.3s 内立刻回连，做到「靠近秒连」
+    private var wasReady = false
 
     init() {
         link.onState = { [weak self] s in
             Task { @MainActor in self?.applyLinkState(s) }
         }
         link.onPeers = { [weak self] list in
-            Task { @MainActor in self?.peers = list }
+            Task { @MainActor in
+                guard let self else { return }
+                self.peers = list
+                // 扫到的车里，名字和记住的车一致就直接连，不用手动点
+                guard self.autoMode, !self.isConnected,
+                      case .scanning = self.linkState else { return }
+                let saved = self.savedPeerName
+                let hit = list.first { p in
+                    if !saved.isEmpty { return p.name == saved }
+                    // 没记住名字时，车端 BLE 名固定是 CA + VIN 后 14 位
+                    return p.name.hasPrefix("CA") && p.name.count >= 10
+                }
+                if let hit {
+                    self.connect(hit)
+                }
+            }
         }
         link.onFrame = { [weak self] data in
             Task { @MainActor in self?.handleFrame(data) }
@@ -66,10 +84,22 @@ final class BleControl: ObservableObject {
         }
         link.onDisconnect = { [weak self] in
             Task { @MainActor in
-                self?.session = nil
-                self?.ready = false
-                self?.authText = "连接已断开"
-                self?.scheduleRetryScan(after: 2)
+                guard let self else { return }
+                self.session = nil
+                self.ready = false
+                self.authText = "连接已断开"
+                // 认证过的车：立刻回连（不扫描、不退避），用户靠近就该是秒连
+                if self.wasReady {
+                    self.appendLog("已认证连接断开，立即回连")
+                    self.retryTask?.cancel()
+                    self.retryTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        guard let self, self.autoMode, !self.isConnected else { return }
+                        if self.savedPeerAvailable { self.reconnectSaved() } else { self.scan() }
+                    }
+                } else {
+                    self.scheduleRetryScan(after: 2)
+                }
             }
         }
         offlineLeft = DkKeyStore.shared.offlineLeft
@@ -84,7 +114,13 @@ final class BleControl: ObservableObject {
 
     func connect(_ peer: BleKeyLink.Peer) {
         UserDefaults.standard.set(peer.id.uuidString, forKey: peerKey)
+        UserDefaults.standard.set(peer.name, forKey: peerNameKey)
         link.connect(peer.id)
+    }
+
+    /// 记住的车辆名（连接状态条和蓝牙页用来显示「我的车」）
+    var savedPeerName: String {
+        UserDefaults.standard.string(forKey: peerNameKey) ?? ""
     }
 
     func reconnectSaved() {
@@ -153,6 +189,7 @@ final class BleControl: ObservableObject {
     func disconnect() {
         stopAuto()
         authProbe?.cancel()
+        wasReady = false
         link.disconnect()
         session = nil
         ready = false
@@ -228,6 +265,7 @@ final class BleControl: ObservableObject {
             switch event {
             case .authSuccess:
                 ready = true
+                wasReady = true
                 authText = "钥匙认证成功，可用蓝牙控车"
                 appendLog("认证成功（安全通道已建立）")
                 authTimer?.cancel()

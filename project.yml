@@ -41,6 +41,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSBluetoothAlwaysUsageDescription: 连接车辆蓝牙，用数字钥匙在本车旁控车（解锁、锁车、开门、寻车），不采集位置。
+        UIBackgroundModes:
+          - bluetooth-central
         ITSAppUsesNonExemptEncryption: false
 
 # XcodeGen 默认不生成 scheme，CI 里 xcodebuild -scheme 会找不到，所以显式声明

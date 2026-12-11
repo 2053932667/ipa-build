@@ -89,13 +89,22 @@ final class AppState: ObservableObject {
 
     func sendSms(_ phone: String) async {
         loginBusy = true; defer { loginBusy = false }
-        do {
-            try await auth.sendSms(phone: phone)
-            show("验证码已发送", ok: true)
-            CredentialStore.shared.update { $0.phone = phone }
-            creds.phone = phone
-        } catch {
-            show("发送失败：\(error.localizedDescription)", ok: false)
+        // 第一次请求有可能正好撞上系统「是否允许使用网络」的弹窗，
+        // 用户点允许之前请求是被直接失败掉的，所以失败后等一下自动重发一次
+        for attempt in 0..<2 {
+            do {
+                try await auth.sendSms(phone: phone)
+                show("验证码已发送", ok: true)
+                CredentialStore.shared.update { $0.phone = phone }
+                creds.phone = phone
+                return
+            } catch {
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
+                }
+                show("发送失败：\(error.localizedDescription)。若刚才弹了「允许使用网络/无线数据」，点允许后再发一次即可", ok: false)
+            }
         }
     }
 
@@ -384,15 +393,48 @@ final class AppState: ObservableObject {
             show("上一条蓝牙指令还在执行", ok: false)
             return
         }
+        show("正在通过蓝牙下发「\(label)」…", ok: true)
+        lastControlChannel = "蓝牙"
         let r = await ble.send(bleName: bleName,
                                token: creds.carToken,
                                carId: creds.carId,
                                userId: dkUserId)
         show(r.1, ok: r.0)
         if r.0 {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            // 车端执行完到状态回传有延迟：连拉几次，界面不用等用户手动下拉
+            await refreshSoon([1.2, 3.0, 6.0])
+        }
+    }
+
+    /// 最近一次车控走的通道（蓝牙/云端），首页和提示里显示
+    @Published var lastControlChannel = ""
+
+    /// 连续补拉车况：控车之后立刻拉通常还是旧状态，隔几秒各拉一次
+    func refreshSoon(_ delays: [Double] = [1.0, 3.0, 6.0]) async {
+        for d in delays {
+            try? await Task.sleep(nanoseconds: UInt64(d * 1_000_000_000))
             await refreshVehicle()
         }
+    }
+
+    // MARK: - 定时刷新（前台每 20s 一次，保证状态不滞后）
+
+    private var syncLoop: Task<Void, Never>?
+
+    func startAutoSync(interval: TimeInterval = 20) {
+        guard syncLoop == nil else { return }
+        syncLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                await self.refreshVehicle()
+            }
+        }
+    }
+
+    func stopAutoSync() {
+        syncLoop?.cancel()
+        syncLoop = nil
     }
 
     func isRunning(_ cloud: String) -> Bool { runningCloud == cloud }
@@ -491,11 +533,13 @@ final class AppState: ObservableObject {
             show(text, ok: ok)
             // 结果已到手，先放开按钮再刷车况，别让转圈拖到同步结束
             runningCloud = nil
-            // 车门/车窗类指令车端执行有 1~3s 延迟，立刻拉还是旧状态，等一下再同步
+            lastControlChannel = "云端"
+            // 车门/车窗类指令车端执行有 1~3s 延迟，立刻拉还是旧状态，隔几秒多拉几次
             if Self.slowSyncCommands.contains(cloud) {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await refreshSoon([3.0, 6.0, 9.0])
+            } else {
+                await refreshSoon([1.0, 3.0])
             }
-            await refreshVehicle()
             return r
         } catch {
             show("下发异常：\(error.localizedDescription)", ok: false)

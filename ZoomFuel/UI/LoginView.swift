@@ -74,6 +74,12 @@ struct LoginView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)
 
+                Text("首次启动会立刻弹出「是否允许使用网络/无线数据」，点允许即可；之后发送验证码不会再被拦。")
+                    .font(Theme.caption(10))
+                    .foregroundStyle(Theme.textTertiary.opacity(0.9))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+
                 Spacer(minLength: 40)
             }
             .padding(.horizontal, 22)

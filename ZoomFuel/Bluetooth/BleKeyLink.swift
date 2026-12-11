@@ -72,7 +72,12 @@ final class BleKeyLink: NSObject {
 
     func start() {
         guard central == nil else { return }
-        central = CBCentralManager(delegate: self, queue: .main)
+        // 带恢复标识：App 被系统回收后重启时，CoreBluetooth 会把已连接的车辆还回来，
+        // 配合 Info.plist 的 bluetooth-central 后台模式，退到后台/锁屏也不会立刻断链。
+        central = CBCentralManager(delegate: self, queue: .main, options: [
+            CBCentralManagerOptionRestoreIdentifierKey: "com.zoomfuel.ble.central",
+            CBCentralManagerOptionShowPowerAlertKey: true,
+        ])
     }
 
     func scan() {
@@ -106,6 +111,7 @@ final class BleKeyLink: NSObject {
         peripheral = target
         target.delegate = self
         emit(.connecting(target.name ?? "车辆"))
+        // 不带额外选项，回连完全由我们自己控（断线 0.3s 内重连，不靠系统兜底）
         central.connect(target, options: nil)
         connectTimer?.invalidate()
         connectTimer = Timer.scheduledTimer(withTimeInterval: Self.connectTimeout, repeats: false) { [weak self] _ in
@@ -174,6 +180,23 @@ final class BleKeyLink: NSObject {
 }
 
 extension BleKeyLink: CBCentralManagerDelegate {
+    /// 系统把上一次会话还回来：把外设与写/通知特征恢复，别再从零扫描
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard let list = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
+              let p = list.first else { return }
+        peripheral = p
+        p.delegate = self
+        writeChar = p.services?.flatMap { $0.characteristics ?? [] }
+            .first { $0.uuid == Self.writeUUID }
+        notifyChar = p.services?.flatMap { $0.characteristics ?? [] }
+            .first { $0.uuid == Self.notifyUUID }
+        if p.state == .connected {
+            log("系统恢复了上次连接：\(p.name ?? "车辆")")
+            if writeChar == nil { p.discoverServices([Self.serviceUUID]) }
+            else { emit(.connected) }
+        }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn: emit(.idle)

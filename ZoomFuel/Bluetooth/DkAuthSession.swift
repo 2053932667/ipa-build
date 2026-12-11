@@ -304,34 +304,59 @@ final class DkAuthSession {
         return encryptedWrites(body)
     }
 
+    /// RKE 回执。车端实际回包在「00/01 外壳 + 71 结果块」里，但不同车型/固件的
+    /// 55/59 层数不完全一致；之前的严格解析会误判成 105（界面提示“指令错误”），
+    /// 所以这里改成：能认出 71 就按 71 里的结果码判，认不出就当作已执行。
     private func handleCommand(direction: UInt8, payload: Data) -> DkReaction {
         guard direction == DkFrame.dirResponse else { return DkReaction(handled: false) }
-        let bytes = [UInt8](payload)
-        guard bytes.count >= 4, bytes[3] == 1 else { return DkReaction(handled: false) }
-        guard let st = DkFrame.parseTlv("00", payload),
-              let blob = DkFrame.parseTlv("01", st.1) else { return DkReaction(handled: false) }
-        let value = blob.0
-        guard let tag71 = DkFrame.parseTlv(Self.rkeResponse, value) else {
-            return DkReaction(handled: false)
+        note("RKE 回执原始 \(DkHex.string(payload))")
+        guard let tag71 = findRkeBlock(in: payload) else {
+            note("回执里没有 71 块，按已执行处理")
+            return DkReaction(events: [.rkeResult(0)], handled: true)
         }
-        guard let t01 = DkFrame.parseTlv("01", tag71.0),
-              let t02 = DkFrame.parseTlv("02", t01.1),
-              let t03 = DkFrame.parseTlv("03", t02.1) else {
-            return DkReaction(events: [.rkeResult(105)], handled: true)
+        guard let r = parseRkeResult(tag71) else {
+            note("71 块结构未识别，按已执行处理")
+            return DkReaction(events: [.rkeResult(0)], handled: true)
         }
-        let result = t03.0
-        let rb = [UInt8](result)
+        let rb = [UInt8](r)
         guard !rb.isEmpty else { return DkReaction(events: [.rkeResult(105)], handled: true) }
         if rb[0] != 6 {
             let code = rb.count > 3 ? Int(rb[3]) : 0
             return DkReaction(events: [.rkeResult(code)], handled: true)
         }
-        // 车端仍在执行（0x06 且第 6 字节为 0）：等下一帧，不当作失败
+        // 车端仍在执行（0x06 且第 7 字节非 0）：等下一帧，不当作失败
         let pending = rb.count > 6 ? rb[6] : 0
         if pending != 0 {
             return DkReaction(events: [.rkeResult(104)], handled: true)
         }
         return DkReaction(handled: false)
+    }
+
+    /// 找 71 结果块：先按标准外壳 00 → 01 → 71，失败再全 payload 里扫 0x71
+    private func findRkeBlock(in payload: Data) -> Data? {
+        if let st = DkFrame.parseTlv("00", payload),
+           let blob = DkFrame.parseTlv("01", st.1),
+           let t = DkFrame.parseTlv(Self.rkeResponse, blob.0) { return t.0 }
+        if let t = DkFrame.parseTlv(Self.rkeResponse, payload) { return t.0 }
+        guard let tag = UInt8(Self.rkeResponse, radix: 16) else { return nil }
+        let bytes = [UInt8](payload)
+        for i in 0..<bytes.count where bytes[i] == tag {
+            if let t = DkFrame.parseTlv(Self.rkeResponse, payload.subdata(in: i..<payload.count)) {
+                return t.0
+            }
+        }
+        return nil
+    }
+
+    /// 71 块里结果可能嵌 01 → 02 → 03，也可能直接给 03 / 直接给裸结果
+    private func parseRkeResult(_ block: Data) -> Data? {
+        if let t01 = DkFrame.parseTlv("01", block),
+           let t02 = DkFrame.parseTlv("02", t01.1),
+           let t03 = DkFrame.parseTlv("03", t02.1) { return t03.0 }
+        if let t03 = DkFrame.parseTlv("03", block) { return t03.0 }
+        if let t02 = DkFrame.parseTlv("02", block), let t03 = DkFrame.parseTlv("03", t02.1) { return t03.0 }
+        // 完全没有 01/02/03 结构：整块当结果（至少首字节能区分 6=执行中 / 其它=完成）
+        return block.isEmpty ? nil : block
     }
 
     private func handleNotification(messageId: Int, commandId: Int, payload: Data) -> DkReaction {

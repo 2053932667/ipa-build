@@ -111,8 +111,8 @@ struct BlePanel: View {
             Text("近场快控（不需要网络）")
                 .font(Theme.caption(10)).foregroundStyle(Theme.textTertiary)
             HStack(spacing: 8) {
-                quick("解锁", "unlockCar")
-                quick("锁车", "lockCar")
+                quick((state.vehicle?.doorsLocked == false) ? "锁车" : "解锁",
+                      (state.vehicle?.doorsLocked == false) ? "lockCar" : "unlockCar")
                 quick("开尾门", "openTrunk")
                 quick("寻车", "searchCar")
             }
