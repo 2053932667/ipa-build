@@ -564,7 +564,7 @@ struct SettingsView: View {
     @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r37 · 1211 小组件诊断"
+    static let buildTag = "r38 · 1212 小组件修复"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
@@ -609,8 +609,13 @@ struct SettingsView: View {
                         }
                         Text(widgetStatusLine)
                             .font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                        Text(diag.widgetBeat > .distantPast
+                             ? "组件心跳：\(Self.fmt.string(from: diag.widgetBeat))（扩展已跑过）"
+                             : "组件心跳：无（扩展没跑起来，或读不到同一份共享存储）")
+                            .font(Theme.caption(11))
+                            .foregroundStyle(diag.widgetBeat > .distantPast ? Theme.energy : Theme.danger)
                         if !diag.groupAvailable {
-                            Text("签名没带上 App Groups 权限（免费账号不支持），小组件读不到车况。要让小组件显示数据必须用付费开发者账号重签。")
+                            Text("签名里没真的带上 App Groups 权限（免费/共享证书一般不支持），扩展和 App 不是一个共享沙箱，所以小组件读不到车况。要正常显示，必须用带 App Groups 的证书（付费开发者账号）重签；当前这版至少会在小组件里显示「小组件读不到车况」的提示卡，不会是空白。")
                                 .font(Theme.caption(11)).foregroundStyle(Theme.danger)
                         } else if !diag.canControl {
                             Text("共享已通，但还没带上控车凭据。回首页下拉同步一次即可。")
