@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WidgetKit
 
 /// 跨 actor 传 token 的小容器（ApiClient 在 actor 里，不能碰 @MainActor 的 State）
 final class TokenBag: @unchecked Sendable {
@@ -197,6 +198,9 @@ final class AppState: ObservableObject {
         creds = CredentialStore.shared.value
         bag.set(community: "", car: "")
         vehicle = nil
+        // 登出后小组件不能再拿着旧 token 控车
+        WidgetBridge.clear()
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
     }
 
     // MARK: - 车况
@@ -255,6 +259,7 @@ final class AppState: ObservableObject {
             // 成功一次就把上次的报错清掉，诊断卡不会一直挂着旧错误
             lastSyncDebug = ""
             recordTrip(with: snap)
+            pushWidget(snap)
         } catch {
             // 下拉刷新被系统取消（-999）：静默，不当失败，也不写诊断
             if Self.isCancellation(error) { return }
@@ -406,8 +411,70 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - 桌面小组件 / 外部深链
+    /// zoomfuel://quick?do=lock|unlock|find|climate
+    /// 从桌面小组件点进来就立刻下发，不再让用户点第二次；
+    /// 在车旁已认证蓝牙就走近场通道，否则走云端（perform 内部自己选）。
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme == "zoomfuel" else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let key = items.first(where: { $0.name == "do" })?.value else { return }
+        Task { @MainActor in
+            // 冷启动时登录态/车辆资料可能还没回来，最多等 3s
+            for _ in 0..<10 where !creds.hasCar {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            switch key {
+            case "lock":
+                await perform("LockDoor")
+            case "unlock":
+                await perform("UnLockDoor")
+            case "find":
+                await perform("RemoteSearchCar")
+            case "climate":
+                // 空调要带温度：用车端当前设定温度，没有就用 24℃
+                let t = vehicle?.targetTemp ?? 24
+                await perform("OpenAir", params: ["temperature": "\(Int(t))"])
+            case "window":
+                await perform("CloseWindow")
+            default:
+                break
+            }
+        }
+    }
+
     /// 最近一次车控走的通道（蓝牙/云端），首页和提示里显示
     @Published var lastControlChannel = ""
+
+    // MARK: - 小组件同步
+
+    private var lastWidgetPush: Date = .distantPast
+    private var lastWidgetLocked: Bool?
+
+    /// 把车况和控车凭据写进 App Group，小组件进程才能显示数据、直接发指令
+    private func pushWidget(_ snap: VehicleSnapshot) {
+        WidgetBridge.publish(soc: snap.soc,
+                             evRange: snap.evRange,
+                             fuelLiters: snap.fuelLiters,
+                             fuelRange: snap.fuelRange,
+                             locked: snap.doorsLocked,
+                             charging: snap.charging,
+                             carToken: creds.carToken,
+                             communityToken: creds.communityToken,
+                             carId: creds.carId,
+                             vin: creds.vin,
+                             phone: creds.phone,
+                             deviceId: creds.deviceId,
+                             plate: creds.plate,
+                             targetTemp: snap.targetTemp)
+        // 锁状态变了立刻刷，其余最多 2 分钟刷一次，别把小组件刷太勤
+        let changed = lastWidgetLocked != snap.doorsLocked
+        if changed || Date().timeIntervalSince(lastWidgetPush) > 120 {
+            lastWidgetPush = Date()
+            lastWidgetLocked = snap.doorsLocked
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
+        }
+    }
 
     /// 连续补拉车况：控车之后立刻拉通常还是旧状态，隔几秒各拉一次
     func refreshSoon(_ delays: [Double] = [1.0, 3.0, 6.0]) async {

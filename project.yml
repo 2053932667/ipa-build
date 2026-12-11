@@ -22,6 +22,15 @@ targets:
           - "_legacy/**"
           - "**/.DS_Store"
           - "**/Info.plist"
+      - path: Shared
+    entitlements:
+      path: ZoomFuel/ZoomFuel.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.zoomfuel.app
+    dependencies:
+      - target: ZoomFuelWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zoomfuel.app
@@ -44,6 +53,52 @@ targets:
         UIBackgroundModes:
           - bluetooth-central
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.zoomfuel.app.quick
+            CFBundleURLSchemes:
+              - zoomfuel
+
+  ZoomFuelWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ZoomFuelWidget
+        excludes:
+          - "Info.plist"
+          - "**/.DS_Store"
+      - path: Shared
+      # 复用主体的网络层与云控实现，避免小组件里再抄一份接口
+      - path: ZoomFuel/Core/Identity.swift
+      - path: ZoomFuel/Core/JSON.swift
+      - path: ZoomFuel/Core/Signer.swift
+      - path: ZoomFuel/Core/RSATool.swift
+      - path: ZoomFuel/Core/ApiClient.swift
+      - path: ZoomFuel/Core/DeviceIdentity.swift
+      - path: ZoomFuel/Core/PinVault.swift
+      - path: ZoomFuel/Services/ControlService.swift
+      - path: ZoomFuel/Services/AuthService.swift
+      - path: ZoomFuel/Models/ControlCommand.swift
+    entitlements:
+      path: ZoomFuelWidget/ZoomFuelWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.zoomfuel.app
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zoomfuel.app.widget
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: ZoomFuelWidget/Info.plist
+      properties:
+        CFBundleDisplayName: ZoomFuel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
 # XcodeGen 默认不生成 scheme，CI 里 xcodebuild -scheme 会找不到，所以显式声明
 schemes:

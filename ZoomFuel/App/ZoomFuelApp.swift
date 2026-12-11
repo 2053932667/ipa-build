@@ -15,6 +15,8 @@ struct ZoomFuelApp: App {
                 .environmentObject(state)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                // 桌面小组件：zoomfuel://quick?do=lock / unlock / find / climate / window
+                .onOpenURL { url in state.handleDeepLink(url) }
         }
     }
 }
