@@ -476,6 +476,31 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 设置页「刷新小组件」按钮：不节流，立刻让小组件重读数据
+    func reloadWidgets() {
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// 回到前台/首屏出现时补发一次：哪怕车况是缓存的，也要确保小组件有数据
+    func publishWidgetFromCache() {
+        guard let v = vehicle else { return }
+        WidgetBridge.publish(soc: v.soc,
+                             evRange: v.evRange,
+                             fuelLiters: v.fuelLiters,
+                             fuelRange: v.fuelRange,
+                             locked: v.doorsLocked,
+                             charging: v.charging,
+                             carToken: creds.carToken,
+                             communityToken: creds.communityToken,
+                             carId: creds.carId,
+                             vin: creds.vin,
+                             phone: creds.phone,
+                             deviceId: creds.deviceId,
+                             plate: creds.plate,
+                             targetTemp: v.targetTemp)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
+    }
+
     /// 连续补拉车况：控车之后立刻拉通常还是旧状态，隔几秒各拉一次
     func refreshSoon(_ delays: [Double] = [1.0, 3.0, 6.0]) async {
         for d in delays {

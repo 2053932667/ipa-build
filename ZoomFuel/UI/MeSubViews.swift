@@ -561,9 +561,10 @@ struct ReportView: View {
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
     @State private var showLogout = false
+    @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r36 · 1211 小组件看车况"
+    static let buildTag = "r37 · 1211 小组件诊断"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
@@ -572,6 +573,15 @@ struct SettingsView: View {
     }()
 
     private var creds: Credentials { state.creds }
+
+    private var widgetStatusLine: String {
+        guard diag.updatedAt > .distantPast else { return "还没有写入过数据" }
+        let lock: String
+        if diag.locked == true { lock = "已锁" }
+        else if diag.locked == false { lock = "未锁" }
+        else { lock = "锁状态未知" }
+        return "最后写入：\(Self.fmt.string(from: diag.updatedAt))　电量 \(diag.soc)%　\(lock)"
+    }
 
     var body: some View {
         ScrollView {
@@ -584,6 +594,42 @@ struct SettingsView: View {
                                     value: String(creds.carId.prefix(8)) + "…", showsChevron: false)
                         Divider().overlay(Theme.stroke).padding(.leading, 52)
                         ZoomListRow(icon: "person", title: "账号", value: creds.phone, showsChevron: false)
+                    }
+                }
+
+                // 小组件读不到数据时，先看这张卡：App Group 不通 = 系统层面就没共享成功
+                ZoomCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("桌面小组件").font(Theme.headline(14)).foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(diag.groupAvailable ? "App Group 正常" : "App Group 未生效")
+                                .font(Theme.caption(11))
+                                .foregroundStyle(diag.groupAvailable ? Theme.energy : Theme.danger)
+                        }
+                        Text(widgetStatusLine)
+                            .font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                        if !diag.groupAvailable {
+                            Text("签名没带上 App Groups 权限（免费账号不支持），小组件读不到车况。要让小组件显示数据必须用付费开发者账号重签。")
+                                .font(Theme.caption(11)).foregroundStyle(Theme.danger)
+                        } else if !diag.canControl {
+                            Text("共享已通，但还没带上控车凭据。回首页下拉同步一次即可。")
+                                .font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                        }
+                        HStack(spacing: 10) {
+                            Button {
+                                state.publishWidgetFromCache()
+                                state.reloadWidgets()
+                                diag = WidgetBridge.diagnose()
+                            } label: {
+                                Text("写入并刷新小组件").font(Theme.caption(12))
+                            }
+                            Button {
+                                diag = WidgetBridge.diagnose()
+                            } label: {
+                                Text("重新检测").font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
+                            }
+                        }
                     }
                 }
 
@@ -711,6 +757,7 @@ struct SettingsView: View {
             .padding(16)
         }
         .screenBackground()
+        .task { diag = WidgetBridge.diagnose() }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .alert("退出登录？", isPresented: $showLogout) {

@@ -62,6 +62,8 @@ struct CarTabView: View {
                     state.startAutoSync()
                     await ble.reevaluateOnForeground()
                     if !ble.isConnected { await autoBle() }
+                    // 小组件可能还没拿到数据（比如这次刷新失败），用缓存再写一遍
+                    state.publishWidgetFromCache()
                 }
             case .background:
                 state.stopAutoSync()

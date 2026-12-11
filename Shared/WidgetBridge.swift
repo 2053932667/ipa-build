@@ -12,6 +12,38 @@ enum WidgetBridge {
         UserDefaults(suiteName: groupID) ?? .standard
     }
 
+    /// App Group 到底通不通：免费账号 / 没开 App Groups 能力时这里是 false，
+    /// 数据写不进共享容器，小组件永远读不到（要开到设置页让用户一眼看出来）
+    static var groupAvailable: Bool {
+        guard let d = UserDefaults(suiteName: groupID) else { return false }
+        let probe = "zoom.widget.probe"
+        let stamp = "\(Date().timeIntervalSince1970)"
+        d.set(stamp, forKey: probe)
+        d.synchronize()
+        return (d.string(forKey: probe) ?? "") == stamp
+    }
+
+    struct Diagnosis {
+        var groupAvailable = false
+        var updatedAt = Date.distantPast
+        var soc = 0
+        var locked: Bool?
+        var canControl = false
+        var lastAction = ""
+    }
+
+    static func diagnose() -> Diagnosis {
+        var d = Diagnosis()
+        d.groupAvailable = groupAvailable
+        let s = load()
+        d.updatedAt = s.updatedAt
+        d.soc = s.soc
+        d.locked = s.locked
+        d.canControl = s.canControl
+        d.lastAction = s.lastAction
+        return d
+    }
+
     // MARK: - 读写
 
     static func load() -> WidgetCarState {

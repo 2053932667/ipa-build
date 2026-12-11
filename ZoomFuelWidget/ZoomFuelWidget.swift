@@ -194,10 +194,10 @@ private struct SmallView: View {
         let s = entry.state
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text("\(s.soc)%")
+                Text(s.updatedAt > .distantPast ? "\(s.soc)%" : "--")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(WTheme.text)
-                Text("\(s.evRange)km")
+                Text(s.updatedAt > .distantPast ? "\(s.evRange)km" : "未同步")
                     .font(.system(size: 10))
                     .foregroundStyle(WTheme.sub)
                 Spacer(minLength: 0)
@@ -239,6 +239,10 @@ private struct MediumView: View {
                     Text(s.updatedAt, style: .time)
                         .font(.system(size: 9))
                         .foregroundStyle(WTheme.sub)
+                } else {
+                    Text(WidgetBridge.groupAvailable ? "打开 App 同步" : "App Group 未生效")
+                        .font(.system(size: 9))
+                        .foregroundStyle(WTheme.amber)
                 }
             }
             HStack(spacing: 12) {
