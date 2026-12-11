@@ -31,8 +31,8 @@ final class BleKeyLink: NSObject {
 
         var text: String {
             switch self {
-            case .poweredOff: return "蓝牙未开启"
-            case .unauthorized: return "未授权使用蓝牙"
+            case .poweredOff: return "手机蓝牙未开启"
+            case .unauthorized: return "未授权蓝牙：到 设置 › ZoomFuel 打开蓝牙"
             case .idle: return "未连接"
             case .scanning: return "正在搜索附近车辆…"
             case .connecting(let n): return "正在连接 \(n)…"
@@ -57,6 +57,8 @@ final class BleKeyLink: NSObject {
     private var writing = false
     private var peers: [UUID: Peer] = [:]
     private var connectTimer: Timer?
+    private var pendingScan = false
+    private var pendingConnectID: UUID?
     private(set) var state: LinkState = .idle
 
     var maxWriteLength: Int {
@@ -80,16 +82,34 @@ final class BleKeyLink: NSObject {
         ])
     }
 
-    func scan() {
+    func scan(allowDuplicates: Bool = true) {
         start()
-        guard let central, central.state == .poweredOn else {
+        guard let central else { return }
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unknown, .resetting:
+            // 冷启动那一瞬间蓝牙栈还没就绪（state 是 unknown），
+            // 旧代码在这里直接报「蓝牙不可用」，清后台重开就再也起不来
+            pendingScan = true
+            log("等待蓝牙就绪…")
+            return
+        case .poweredOff:
             emit(.failed("蓝牙不可用，请先在系统设置里打开蓝牙"))
             return
+        case .unauthorized:
+            emit(.unauthorized)
+            return
+        default:
+            emit(.failed("蓝牙不可用"))
+            return
         }
+        pendingScan = false
         peers.removeAll()
         onPeers?([])
+        // 允许重复上报：车端握手窗口很短，靠持续上报才能第一时间抓到它重新广播
         central.scanForPeripherals(withServices: [Self.serviceUUID],
-                                  options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+                                  options: [CBCentralManagerScanOptionAllowDuplicatesKey: allowDuplicates])
         emit(.scanning)
     }
 
@@ -98,12 +118,31 @@ final class BleKeyLink: NSObject {
     }
 
     func connect(_ id: UUID) {
-        guard let central, central.state == .poweredOn else {
+        start()
+        guard let central else { return }
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unknown, .resetting:
+            pendingConnectID = id
+            log("等待蓝牙就绪…")
+            return
+        case .poweredOff:
+            emit(.failed("蓝牙不可用，请先在系统设置里打开蓝牙"))
+            return
+        case .unauthorized:
+            emit(.unauthorized)
+            return
+        default:
             emit(.failed("蓝牙不可用"))
             return
         }
+        pendingConnectID = nil
         guard let target = central.retrievePeripherals(withIdentifiers: [id]).first else {
-            emit(.failed("设备已不在范围内，请重新搜索"))
+            // 系统缓存里没有这台车（换机、清空过蓝牙、或上次连接被强杀后句柄失效）：
+            // 不要停在这里报错，直接转成扫描，扫到再连
+            log("记忆的设备句柄已失效，改为重新扫描")
+            scan()
             return
         }
         stopScan()
@@ -119,6 +158,30 @@ final class BleKeyLink: NSObject {
             self.emit(.failed("连接超时（20s）"))
             self.central?.cancelPeripheralConnection(target)
         }
+    }
+
+    /// 把 CoreBluetooth 彻底重建一次。
+    /// 用户从后台划掉 App 后，旧进程的连接句柄可能还挂在系统里（车端也还认为连着），
+    /// 这时继续用同一个 CBCentralManager 扫不到、连不上，只能整块重建。
+    func hardReset() {
+        stopScan()
+        connectTimer?.invalidate()
+        connectTimer = nil
+        if let p = peripheral { central?.cancelPeripheralConnection(p) }
+        central?.delegate = nil
+        peripheral?.delegate = nil
+        central = nil
+        peripheral = nil
+        writeChar = nil
+        notifyChar = nil
+        queue.removeAll()
+        writing = false
+        peers.removeAll()
+        pendingScan = false
+        pendingConnectID = nil
+        onPeers?([])
+        emit(.idle)
+        log("蓝牙栈已重建")
     }
 
     func disconnect() {
@@ -198,6 +261,20 @@ extension BleKeyLink: CBCentralManagerDelegate {
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state == .poweredOn {
+            // 冷启动时旧的那次 scan/connect 请求被挂起了，这里补执行
+            if let id = pendingConnectID {
+                pendingConnectID = nil
+                log("蓝牙就绪，继续连接记忆车辆")
+                connect(id)
+                return
+            }
+            if pendingScan {
+                log("蓝牙就绪，开始扫描")
+                scan()
+                return
+            }
+        }
         switch central.state {
         case .poweredOn: emit(.idle)
         case .poweredOff: emit(.poweredOff)

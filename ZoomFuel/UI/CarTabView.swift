@@ -56,10 +56,11 @@ struct CarTabView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                // 回到前台：车况可能已经变了，立刻拉一次；没连上车就再连
+                // 回到前台：车况可能已经变了，立刻拉一次；链路状态也校正一遍（挂起期间可能已被断开）
                 Task {
                     await state.refreshVehicle()
                     state.startAutoSync()
+                    await ble.reevaluateOnForeground()
                     if !ble.isConnected { await autoBle() }
                 }
             case .background:
@@ -419,7 +420,8 @@ struct CarTabView: View {
         guard state.creds.hasCar else { return }
         await ble.autoStart(token: state.creds.carToken,
                             carId: state.creds.carId,
-                            userId: state.dkUserId)
+                            userId: state.dkUserId,
+                            vin: state.creds.vin)
     }
 
     // MARK: - 五个圆形快捷（已锁 / 空调 / 车窗 / 尾门 / 寻车）

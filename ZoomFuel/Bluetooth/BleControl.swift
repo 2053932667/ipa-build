@@ -48,9 +48,12 @@ final class BleControl: ObservableObject {
     private var autoMode = false
     private var autoAttempts = 0
     private var retryTask: Task<Void, Never>?
+    private var didHardReset = false
 
     private let peerKey = "zoom.ble.peerid"
     private let peerNameKey = "zoom.ble.peername"
+    /// 本车 BLE 名 = CA + VIN 后 14 位，由首页传入，用来在扫描时精准认车
+    private var expectedName = ""
     /// 上一次是否认证成功过：成功过的车掉线后 0.3s 内立刻回连，做到「靠近秒连」
     private var wasReady = false
 
@@ -66,12 +69,14 @@ final class BleControl: ObservableObject {
                 guard self.autoMode, !self.isConnected,
                       case .scanning = self.linkState else { return }
                 let saved = self.savedPeerName
-                let hit = list.first { p in
-                    if !saved.isEmpty { return p.name == saved }
-                    // 没记住名字时，车端 BLE 名固定是 CA + VIN 后 14 位
-                    return p.name.hasPrefix("CA") && p.name.count >= 10
-                }
+                let expected = self.expectedName
+                let names = [saved, expected].filter { !$0.isEmpty }
+                let caOnly = list.filter { $0.name.hasPrefix("CA") }
+                let hit = names.isEmpty
+                    ? (caOnly.count == 1 ? caOnly[0] : nil)   // 没有记住名字时只认唯一一台，避免连到旁边那台车
+                    : list.first { p in names.contains(p.name) }
                 if let hit {
+                    self.appendLog("扫到 \(hit.name)，自动连接")
                     self.connect(hit)
                 }
             }
@@ -95,7 +100,7 @@ final class BleControl: ObservableObject {
                     self.retryTask = Task { [weak self] in
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         guard let self, self.autoMode, !self.isConnected else { return }
-                        if self.savedPeerAvailable { self.reconnectSaved() } else { self.scan() }
+                        await self.openLink()
                     }
                 } else {
                     self.scheduleRetryScan(after: 2)
@@ -136,20 +141,63 @@ final class BleControl: ObservableObject {
 
     /// 首页/冷启动自动接管：先备好钥匙，有记忆车辆就直连，没有就扫描。
     /// 失败或掉线后按 3s 间隔自动重扫，直到连上或用户手动断开。
-    func autoStart(token: String, carId: String, userId: String) async {
+    func autoStart(token: String, carId: String, userId: String, vin: String = "") async {
         autoMode = true
         autoAttempts = 0
+        if !vin.isEmpty, vin.count > 14 {
+            expectedName = "CA" + vin.suffix(14)
+        }
         guard !carId.isEmpty, !token.isEmpty else { return }
         // 只有 iov 的 32 位 userId 才能签名，社区 id 传上去必被拒；等详情回来再下钥匙
         if material == nil, !busy, userId.count == 32 {
             _ = await prepareKey(token: token, carId: carId, userId: userId)
         }
         guard !isConnected else { return }
-        if savedPeerAvailable {
-            reconnectSaved()
-        } else {
-            scan()
+        try? await openLink()
+    }
+
+    /// 打开链路：先试记忆句柄，同时开扫描（句柄失效或车端还没释放旧连接时，扫描能兜住）
+    private func openLink() async {
+        guard savedPeerAvailable else { scan(); return }
+        reconnectSaved()
+        // 给直连一点时间，没起来就并行扫描，靠名字认车
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        if isConnected { return }
+        if case .connecting = linkState { return }
+        scan()
+    }
+
+    /// 回到前台时校正状态：系统可能在挂起期间悄悄断了链，UI 却还显示已连接
+    func reevaluateOnForeground() async {
+        guard autoMode else { return }
+        if isConnected, !link.isConnected {
+            appendLog("回到前台发现链路已断，重新连接")
+            session = nil
+            ready = false
+            authText = "未认证"
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard let self, self.autoMode, !self.isConnected else { return }
+                await self.openLink()
+            }
+            return
         }
+        if !isConnected { await openLink() }
+    }
+
+    /// 用户手动救急：把蓝牙栈整个重建再扫（强杀 App 后连不上时点这个）
+    func resetBluetooth() {
+        appendLog("手动重置蓝牙")
+        retryTask?.cancel()
+        didHardReset = false
+        wasReady = false
+        session = nil
+        ready = false
+        authText = "未认证"
+        link.hardReset()
+        autoMode = true
+        scan()
     }
 
     /// 用户主动断开后就不再自动重连
@@ -163,22 +211,28 @@ final class BleControl: ObservableObject {
         guard autoMode else { return }
         retryTask?.cancel()
         autoAttempts += 1
-        // 有记忆车辆时直接重连同一台车：扫描一轮要 3~5s，容易错过车端只维持几秒的握手窗口
-        let fast = savedPeerAvailable
-        let delay = fast ? min(seconds, 2.0) : min(seconds + Double(autoAttempts) * 2.0, 15.0)
+        // 强杀 App 后旧连接可能还挂在系统/车端，连不上三次就把蓝牙栈重建一次
+        if autoAttempts == 3, !didHardReset {
+            didHardReset = true
+            appendLog("连续 3 次没连上，重建蓝牙栈后继续")
+            link.hardReset()
+        }
+        // 固定 3s 一次、最多 20 次（约 1 分钟）；再失败就停下，别无限扫耗电
+        guard autoAttempts <= 20 else {
+            autoAttempts = 0
+            authText = "多次没连上车，点「重置蓝牙」或上车后再试"
+            appendLog("自动重试已暂停（约 1 分钟没连上）")
+            return
+        }
         retryTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard let self, self.autoMode, !self.isConnected else { return }
             // 蓝牙关着/没授权时重试没有意义，避免日志刷屏
             switch self.linkState {
             case .poweredOff, .unauthorized: return
             default: break
             }
-            if self.savedPeerAvailable {
-                self.reconnectSaved()
-            } else {
-                self.scan()
-            }
+            await self.openLink()
         }
     }
 
@@ -203,6 +257,7 @@ final class BleControl: ObservableObject {
         case .connected:
             retryTask?.cancel()
             autoAttempts = 0
+            didHardReset = false
             beginAuth()
         case .idle:
             ready = false

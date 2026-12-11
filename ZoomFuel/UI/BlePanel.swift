@@ -77,6 +77,10 @@ struct BlePanel: View {
             BlePillButton(title: hasKey ? "搜索车辆" : "下载钥匙", tint: Theme.accent) {
                 Task { await start() }
             }
+            // 清后台后连不上时，一键把蓝牙栈整个重建（iOS 的 BLE 栈偶尔会卡在旧连接上）
+            BlePillButton(title: "重置蓝牙", tint: Theme.textSecondary, filled: false) {
+                ble.resetBluetooth()
+            }
             BlePillButton(title: "断开", tint: Theme.textSecondary, filled: false) {
                 ble.disconnect()
             }
