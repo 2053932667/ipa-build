@@ -289,8 +289,9 @@ final class BleControl: ObservableObject {
     // MARK: - 钥匙准备
 
     /// 本地有钥匙材料就直接用；否则走云端 /dk/key 下载（需要登录态与 carId）
-    func prepareKey(token: String, carId: String, userId: String) async -> String? {
-        if let m = DkKeyStore.shared.material(carId: carId), m.valid {
+    /// - Parameter force: true 时忽略本机缓存，重新向服务端申请一把（离线次数用完后用）
+    func prepareKey(token: String, carId: String, userId: String, force: Bool = false) async -> String? {
+        if !force, let m = DkKeyStore.shared.material(carId: carId), m.valid {
             material = m
             keyMac = DkKeyStore.shared.load(carId: carId)?.mac ?? ""
             offlineLeft = DkKeyStore.shared.offlineLeft
@@ -341,7 +342,13 @@ final class BleControl: ObservableObject {
             }
         }
         if DkKeyStore.shared.offlineLeft <= 0 {
-            return (false, "蓝牙钥匙离线次数用完，请联网再试")
+            // 离线次数用完：联网重新申请一把钥匙即可把计数恢复到 50，
+            // 而不是一直卡在「请联网再试」却没有任何恢复入口
+            appendLog("离线次数已用完，尝试联网重新申请钥匙")
+            if let err = await prepareKey(token: token, carId: carId, userId: userId, force: true) {
+                return (false, "蓝牙钥匙离线次数用完，联网重下钥匙失败：\(err)")
+            }
+            appendLog("新钥匙已就绪，离线次数恢复到 \(DkKeyStore.shared.offlineLeft)")
         }
         if material == nil {
             if let err = await prepareKey(token: token, carId: carId, userId: userId) {

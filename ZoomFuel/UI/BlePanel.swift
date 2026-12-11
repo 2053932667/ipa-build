@@ -138,7 +138,7 @@ struct BlePanel: View {
             Text(hasKey ? "钥匙在本机 · 离线次数 \(ble.offlineLeft)"
                         : "本机还没有数字钥匙，先下载")
                 .font(Theme.caption(10))
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(hasKey && ble.offlineLeft <= 10 ? Theme.warn : Theme.textTertiary)
             Spacer()
             if ble.savedPeerAvailable {
                 Button("重连上次车辆") { ble.reconnectSaved() }

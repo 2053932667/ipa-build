@@ -399,7 +399,7 @@ final class AppState: ObservableObject {
                                token: creds.carToken,
                                carId: creds.carId,
                                userId: dkUserId)
-        show(r.0 ? "「\(label)」已执行（剩余离线次数 \(ble.offlineLeft)）" : r.1, ok: r.0)
+        show(r.0 ? "「\(label)」已执行" : r.1, ok: r.0)
         if r.0 {
             // 车端执行完到状态回传有延迟：连拉几次，界面不用等用户手动下拉
             await refreshSoon([1.2, 3.0, 6.0])
