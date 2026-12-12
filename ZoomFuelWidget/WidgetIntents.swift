@@ -23,6 +23,7 @@ enum WidgetActions {
         case "find":    return ("RemoteSearchCar", "寻车")
         case "climate": return ("OpenAir", "空调")
         case "window":  return ("CloseWindow", "关窗")
+        case "trunk":   return ("OpenTrunk", "打开尾门")
         default:        return nil
         }
     }
@@ -135,6 +136,26 @@ struct FindCarIntent: AppIntent {
     static var title: LocalizedStringResource = "寻车"
     func perform() async throws -> some IntentResult {
         await WidgetActions.run("find")
+        return .result()
+    }
+}
+
+
+// MARK: - 单键解闭锁 / 尾门（和主页一致）
+
+struct ToggleLockIntent: AppIntent {
+    static var title: LocalizedStringResource = "解闭锁"
+    func perform() async throws -> some IntentResult {
+        let s = WidgetBridge.load()
+        await WidgetActions.run(s.locked == true ? "unlock" : "lock")
+        return .result()
+    }
+}
+
+struct TrunkIntent: AppIntent {
+    static var title: LocalizedStringResource = "打开尾门"
+    func perform() async throws -> some IntentResult {
+        await WidgetActions.run("trunk")
         return .result()
     }
 }

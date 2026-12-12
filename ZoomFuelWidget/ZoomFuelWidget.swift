@@ -14,22 +14,6 @@ enum WTheme {
     static let amber = Color(red: 235 / 255, green: 178 / 255, blue: 76 / 255)
 }
 
-// MARK: - 快捷动作定义
-
-struct QuickAction: Identifiable {
-    let id: String        // lock / unlock / find / climate / window
-    let title: String
-    let icon: String
-    let tint: Color
-}
-
-let quickActions: [QuickAction] = [
-    .init(id: "unlock",  title: "解锁", icon: "lock.open.fill",                tint: WTheme.text),
-    .init(id: "lock",    title: "锁车", icon: "lock.fill",                     tint: WTheme.text),
-    .init(id: "climate", title: "空调", icon: "snowflake",                      tint: WTheme.accent),
-    .init(id: "find",    title: "寻车", icon: "dot.radiowaves.left.and.right",  tint: WTheme.text),
-]
-
 // MARK: - Timeline
 
 struct QuickEntry: TimelineEntry {
@@ -40,7 +24,8 @@ struct QuickEntry: TimelineEntry {
 struct QuickProvider: TimelineProvider {
     func placeholder(in context: Context) -> QuickEntry {
         var s = WidgetCarState()
-        s.soc = 88; s.evRange = 172; s.fuelLiters = 33; s.fuelRange = 657; s.locked = true
+        s.soc = 88; s.evRange = 172; s.fuelLiters = 33; s.fuelRange = 657
+        s.locked = true; s.charging = true
         return QuickEntry(date: .now, state: s)
     }
 
@@ -50,7 +35,7 @@ struct QuickProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<QuickEntry>) -> Void) {
-        // 主源：自己的中转服务器（不依赖 App Group，共享证书也能用）
+        // 主源：中转服务器（不依赖 App Group，共享证书也能用）
         // 兜底：App Group 里有数据就读本地共享容器
         Task {
             var state: WidgetCarState
@@ -60,8 +45,9 @@ struct QuickProvider: TimelineProvider {
                 state = WidgetBridge.load()
             }
             let entry = QuickEntry(date: .now, state: state)
-            let next = Date().addingTimeInterval(15 * 60)
-            completion(Timeline(entries: [entry], policy: .after(next)))
+            // 3 分钟一轮：比默认 15 分钟快得多，又不至于很快烧光 WidgetKit 预算
+            let gap: TimeInterval = state.updatedAt == .distantPast ? 60 : 180
+            completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(gap))))
         }
     }
 }
@@ -75,7 +61,7 @@ struct ZoomFuelQuickWidget: Widget {
                 .containerBackground(WTheme.bg, for: .widget)
         }
         .configurationDisplayName("快捷控车")
-        .description("看到电量续航，点一下就解锁/锁车/开空调，不用打开 App。")
+        .description("看到电量续航和充电状态，点一下就解闭锁/开空调/开尾门/寻车，不用打开 App。")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
@@ -97,7 +83,7 @@ struct WidgetQuickView: View {
     }
 }
 
-// MARK: - 状态块
+// MARK: - 状态徽标
 
 private struct LockBadge: View {
     let locked: Bool?
@@ -118,6 +104,27 @@ private struct LockBadge: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .background(color.opacity(0.14), in: Capsule())
+    }
+}
+
+/// 充电状态：充电中 / 未充电（和主页充电行同一口径）
+private struct ChargeBadge: View {
+    let charging: Bool
+    let synced: Bool
+
+    var body: some View {
+        if synced {
+            HStack(spacing: 3) {
+                Image(systemName: charging ? "bolt.fill" : "bolt.slash")
+                    .font(.system(size: 9, weight: .bold))
+                Text(charging ? "充电中" : "未充电")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(charging ? WTheme.green : WTheme.sub)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background((charging ? WTheme.green : WTheme.sub).opacity(0.14), in: Capsule())
+        }
     }
 }
 
@@ -144,36 +151,64 @@ private struct MetricChip: View {
     }
 }
 
-// MARK: - 按键（iOS 17 交互式：点完不打开 App）
+// MARK: - 圆形按键（照主页 QuickCircle：描边圆 + 图标 + 文字）
 
-private struct IntentTile: View {
-    let action: QuickAction
-    var compact: Bool = false
+enum QuickKind {
+    case toggleLock, climate, trunk, find
+}
 
-    @ViewBuilder private var tile: some View {
-        VStack(spacing: compact ? 2 : 4) {
-            Image(systemName: action.icon)
-                .font(.system(size: compact ? 14 : 15, weight: .semibold))
-                .foregroundStyle(action.tint)
-            Text(action.title)
-                .font(.system(size: compact ? 9 : 10, weight: .medium))
-                .foregroundStyle(WTheme.sub)
+private struct CircleTile: View {
+    let kind: QuickKind
+    let locked: Bool?
+    var diameter: CGFloat = 42
+    var iconSize: CGFloat = 15
+
+    private var title: String {
+        switch kind {
+        case .toggleLock: return locked == true ? "解锁" : "锁车"
+        case .climate:    return "空调"
+        case .trunk:      return "尾门"
+        case .find:       return "寻车"
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WTheme.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+
+    private var icon: String {
+        switch kind {
+        case .toggleLock: return locked == true ? "lock.open.fill" : "lock.fill"
+        case .climate:    return "wind"
+        case .trunk:      return "car.rear"
+        case .find:       return "light.beacon.max"
+        }
+    }
+
+    private var label: some View {
+        VStack(spacing: 4) {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.04))
+                    .overlay(
+                        Circle().stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    )
+                    .frame(width: diameter, height: diameter)
+                Image(systemName: icon)
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(WTheme.text)
+            }
+            Text(title)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(WTheme.sub)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     var body: some View {
-        // iOS 17 交互式小组件：点按钮在当前进程里发请求，不把 App 拉到前台
-        switch action.id {
-        case "lock":
-            Button(intent: LockCarIntent()) { tile }.buttonStyle(.plain)
-        case "unlock":
-            Button(intent: UnlockCarIntent()) { tile }.buttonStyle(.plain)
-        case "climate":
-            Button(intent: ClimateIntent()) { tile }.buttonStyle(.plain)
-        default:
-            Button(intent: FindCarIntent()) { tile }.buttonStyle(.plain)
+        // iOS 17 交互式：点按钮在扩展进程里发请求，不把 App 拉到前台
+        switch kind {
+        case .toggleLock: Button(intent: ToggleLockIntent()) { label }.buttonStyle(.plain)
+        case .climate:    Button(intent: ClimateIntent()) { label }.buttonStyle(.plain)
+        case .trunk:      Button(intent: TrunkIntent()) { label }.buttonStyle(.plain)
+        case .find:       Button(intent: FindCarIntent()) { label }.buttonStyle(.plain)
         }
     }
 }
@@ -197,7 +232,7 @@ private struct ActionNote: View {
     }
 }
 
-// MARK: - 自检（只在没数据时出现，用来分辨「扩展没权限」还是「App 没写」）
+// MARK: - 自检（只在没数据时出现）
 
 private struct SelfCheck: View {
     let state: WidgetCarState
@@ -219,26 +254,29 @@ private struct SmallView: View {
 
     var body: some View {
         let s = entry.state
+        let synced = s.updatedAt > .distantPast
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(s.updatedAt > .distantPast ? "\(s.soc)%" : "--")
+                Text(synced ? "\(s.soc)%" : "--")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(WTheme.text)
-                Text(s.updatedAt > .distantPast ? "\(s.evRange)km" : "未同步")
+                Text(synced ? "\(s.evRange)km" : "未同步")
                     .font(.system(size: 10))
                     .foregroundStyle(WTheme.sub)
                 Spacer(minLength: 0)
                 LockBadge(locked: s.locked)
             }
-            ActionNote(state: s)
-            SelfCheck(state: s)
-            HStack(spacing: 5) {
-                IntentTile(action: quickActions[0], compact: true)
-                IntentTile(action: quickActions[1], compact: true)
+            HStack(spacing: 4) {
+                ChargeBadge(charging: s.charging, synced: synced)
+                ActionNote(state: s)
+                SelfCheck(state: s)
+                Spacer(minLength: 0)
             }
-            HStack(spacing: 5) {
-                IntentTile(action: quickActions[2], compact: true)
-                IntentTile(action: quickActions[3], compact: true)
+            HStack(spacing: 4) {
+                CircleTile(kind: .toggleLock, locked: s.locked, diameter: 38, iconSize: 14)
+                CircleTile(kind: .climate, locked: s.locked, diameter: 38, iconSize: 14)
+                CircleTile(kind: .trunk, locked: s.locked, diameter: 38, iconSize: 14)
+                CircleTile(kind: .find, locked: s.locked, diameter: 38, iconSize: 14)
             }
         }
         .padding(10)
@@ -252,7 +290,8 @@ private struct MediumView: View {
 
     var body: some View {
         let s = entry.state
-        VStack(alignment: .leading, spacing: 7) {
+        let synced = s.updatedAt > .distantPast
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 Image(systemName: "car.side.fill")
                     .font(.system(size: 11, weight: .semibold))
@@ -261,16 +300,15 @@ private struct MediumView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(WTheme.text)
                 LockBadge(locked: s.locked)
+                ChargeBadge(charging: s.charging, synced: synced)
                 Spacer(minLength: 0)
                 ActionNote(state: s)
-                if s.updatedAt > .distantPast {
+                if synced {
                     Text(s.updatedAt, style: .time)
                         .font(.system(size: 9))
                         .foregroundStyle(WTheme.sub)
                 } else {
-                    Text(WidgetBridge.groupAvailable ? "共享✓ 数据✗" : "共享✗ 无权限")
-                        .font(.system(size: 9))
-                        .foregroundStyle(WTheme.amber)
+                    SelfCheck(state: s)
                 }
             }
             HStack(spacing: 12) {
@@ -279,17 +317,13 @@ private struct MediumView: View {
                            main: s.fuelLiters > 0 ? "\(Int(s.fuelLiters.rounded()))L" : "--",
                            sub: s.fuelRange > 0 ? "\(s.fuelRange)km" : "",
                            tint: WTheme.amber)
-                if s.charging {
-                    Text("充电中")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(WTheme.green)
-                }
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 7) {
-                ForEach(quickActions) { a in
-                    IntentTile(action: a)
-                }
+            HStack(spacing: 6) {
+                CircleTile(kind: .toggleLock, locked: s.locked, diameter: 40, iconSize: 15)
+                CircleTile(kind: .climate, locked: s.locked, diameter: 40, iconSize: 15)
+                CircleTile(kind: .trunk, locked: s.locked, diameter: 40, iconSize: 15)
+                CircleTile(kind: .find, locked: s.locked, diameter: 40, iconSize: 15)
             }
         }
         .padding(12)

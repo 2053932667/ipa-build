@@ -472,9 +472,9 @@ final class AppState: ObservableObject {
                              plate: creds.plate,
                              targetTemp: snap.targetTemp)
         relayPush(snap)
-        // 锁状态变了立刻刷，其余最多 2 分钟刷一次，别把小组件刷太勤
+        // 锁状态变了立刻刷，其余最多 30 秒刷一次，让小组件跟得上
         let changed = lastWidgetLocked != snap.doorsLocked
-        if changed || Date().timeIntervalSince(lastWidgetPush) > 120 {
+        if changed || Date().timeIntervalSince(lastWidgetPush) > 30 {
             lastWidgetPush = Date()
             lastWidgetLocked = snap.doorsLocked
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
@@ -487,9 +487,9 @@ final class AppState: ObservableObject {
 
     private func relayPush(_ snap: VehicleSnapshot) {
         guard creds.hasCar else { return }
-        // 控车后锁状态变了要立刻推，平时 2 分钟一次
+        // 控车后锁状态变了要立刻推，平时 20 秒一次
         let changed = lastWidgetLocked != snap.doorsLocked
-        guard changed || Date().timeIntervalSince(lastRelayPush) > 120 else { return }
+        guard changed || Date().timeIntervalSince(lastRelayPush) > 20 else { return }
         lastRelayPush = Date()
         let body = Relay.payload(soc: snap.soc,
                                  evRange: snap.evRange,
