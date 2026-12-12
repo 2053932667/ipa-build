@@ -24,9 +24,12 @@ struct CarTabView: View {
     @AppStorage("home.carDX") private var carDX: Double = 26
     @AppStorage("home.carDY") private var carDY: Double = 4
     @AppStorage("home.carZoom") private var carZoom: Double = 1.42
+    @AppStorage("home.textDX") private var textDX: Double = 0
+    @AppStorage("home.textDY") private var textDY: Double = 0
     // 空调卡上的设定温度（优先取车端设置）
     @State private var acTemp: Double = 26
     @State private var dragBase: CGPoint?
+    @State private var textDragBase: CGPoint?
 
     private var v: VehicleSnapshot? { state.vehicle }
 
@@ -277,6 +280,18 @@ struct CarTabView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20 * scale)
+            .offset(x: textDX * scale, y: textDY * scale)
+            .gesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { g in
+                        if textDragBase == nil { textDragBase = CGPoint(x: textDX, y: textDY) }
+                        let base = textDragBase ?? .zero
+                        textDX = min(180, max(-80, Double(base.x) + Double(g.translation.width) / Double(scale)))
+                        textDY = min(90, max(-40, Double(base.y) + Double(g.translation.height) / Double(scale)))
+                    }
+                    .onEnded { _ in textDragBase = nil }
+            )
+            .onTapGesture(count: 2) { textDX = 0; textDY = 0 }
         }
         .frame(minHeight: 196 * scale, alignment: .top)
     }
@@ -752,26 +767,52 @@ struct CarTabView: View {
     }
 
     private var infoGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8 * scale),
-                            GridItem(.flexible(), spacing: 8 * scale)],
-                  spacing: 8 * scale) {
-            infoCard(icon: "wind", tint: H.purple, tag: climateTag,
-                     value: climateValue, subtitle: climateSubtitle) { showClimate = true }
-            infoCard(icon: "bolt.fill", tint: H.green, tag: chargeTag,
-                     value: chargeValue, subtitle: chargeSubtitle) { showCharge = true }
-            infoCard(icon: "shield.lefthalf.filled", tint: H.text, tag: sentryTag,
-                     value: sentryValue, subtitle: "哨兵 · 点按进入设置") { showGuard = true }
-            infoCard(icon: "square.grid.2x2", tint: H.purple, tag: "全部 ›",
-                     value: controlValue, subtitle: "控制 · 车窗 · 遮阳帘") { showAll = true }
-            infoCard(icon: "location.fill", tint: H.purple, tag: "导航 ›",
-                     value: locationValue, subtitle: "位置 · GPS 有效") { navigateToCar() }
-            infoCard(icon: "waveform.path.ecg", tint: H.green, tag: "报告 ›",
-                     value: tyreValue, subtitle: tyreSubtitle) { showHealth = true }
+        VStack(spacing: 8 * scale) {
+            // 上半区：左边空调正方形卡（可开关/调温），右边能量 + 哨兵两张小卡
+            HStack(alignment: .top, spacing: 8 * scale) {
+                acCard
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                VStack(spacing: 8 * scale) {
+                    infoCard(icon: "bolt.fill", tint: H.green, tag: chargeTag,
+                             value: chargeValue, subtitle: chargeSubtitle,
+                             minHeight: 78) { showCharge = true }
+                    infoCard(icon: "shield.lefthalf.filled", tint: H.text, tag: sentryTag,
+                             value: sentryValue, subtitle: "哨兵 · 点按设置",
+                             minHeight: 78) { showGuard = true }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8 * scale),
+                                GridItem(.flexible(), spacing: 8 * scale)],
+                      spacing: 8 * scale) {
+                infoCard(icon: "square.grid.2x2", tint: H.purple, tag: "全部 ›",
+                         value: controlValue, subtitle: "控制 · 车窗 · 遮阳帘") { showAll = true }
+                infoCard(icon: "location.fill", tint: H.purple, tag: "导航 ›",
+                         value: locationValue, subtitle: "位置 · GPS 有效") { navigateToCar() }
+                infoCard(icon: "waveform.path.ecg", tint: H.green, tag: "报告 ›",
+                         value: tyreValue, subtitle: tyreSubtitle) { showHealth = true }
+                infoCard(icon: "chart.bar.xaxis", tint: H.purple, tag: "行程 ›",
+                         value: tripsValue, subtitle: tripsSubtitle) { showTrips = true }
+            }
         }
+    }
+
+    private var tripsValue: String {
+        state.trips.isEmpty
+            ? String(format: "%.0f km", v?.odometer ?? 0)
+            : String(format: "%.1f km", state.tripsThisMonth.km)
+    }
+
+    private var tripsSubtitle: String {
+        state.trips.isEmpty
+            ? "总里程 · 点按看行程"
+            : String(format: "本月 %d 次 · 点按看行程", state.tripsThisMonth.count)
     }
 
     private func infoCard(icon: String, tint: Color, tag: String,
                           value: String, subtitle: String,
+                          minHeight: CGFloat = 84,
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6 * scale) {
@@ -799,7 +840,7 @@ struct CarTabView: View {
                     .lineLimit(1)
             }
             .padding(11 * scale)
-            .frame(maxWidth: .infinity, minHeight: 84 * scale, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: minHeight * scale, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 15 * scale, style: .continuous)
                     .fill(H.card.opacity(0.92))
