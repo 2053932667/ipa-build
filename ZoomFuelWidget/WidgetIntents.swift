@@ -30,9 +30,29 @@ enum WidgetActions {
     static func run(_ action: String) async {
         guard let (cloud, label) = cloudCommand(for: action) else { return }
         var s = WidgetBridge.load()
+        var params: [String: String] = [:]
+        if cloud == "OpenAir" {
+            let t = s.targetTemp > 0 ? s.targetTemp : 24
+            params["temperature"] = "\(Int(t))"
+        }
 
+        // ① 主通道：自己的中转服务器（凭据在服务端，不依赖 App Group，共享证书也能用）
+        let r = await Relay.send(cloud, params: params)
+        if !["net", "http", "local"].contains(r.code) {
+            if r.ok {
+                if cloud == "LockDoor" { s.locked = true }
+                if cloud == "UnLockDoor" { s.locked = false }
+                s.updatedAt = Date()
+                WidgetBridge.save(s)
+            }
+            WidgetBridge.markAction("\(label)：\(r.message)", ok: r.ok)
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
+            return
+        }
+
+        // ② 中转不可达：有共享容器时回落到本机直连长安云（需要 App Group 里的 token）
         guard s.canControl else {
-            WidgetBridge.markAction("请先打开 App 同步一次", ok: false)
+            WidgetBridge.markAction("中转不可达：\(r.message)", ok: false)
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
             return
         }
@@ -54,11 +74,6 @@ enum WidgetActions {
         }
         let car = holder.car
 
-        var params: [String: String] = [:]
-        if cloud == "OpenAir" {
-            params["temperature"] = "\(Int(s.targetTemp))"
-        }
-
         do {
             let resp = try await ControlService().send(cloud: cloud,
                                                       params: params,
@@ -71,10 +86,9 @@ enum WidgetActions {
                 WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
                 return
             }
-            // 等一小会儿拿终态，顺便把锁状态乐观更新掉（小组件刷新要等 App 下次同步）
-            let r = await ControlService().waitResult(taskId: tid, token: car,
-                                                      carId: s.carId, timeout: 12)
-            let ok = r.ok || r.code == "1015"
+            let res = await ControlService().waitResult(taskId: tid, token: car,
+                                                        carId: s.carId, timeout: 12)
+            let ok = res.ok || res.code == "1015"
             if ok {
                 if cloud == "LockDoor" { s.locked = true }
                 if cloud == "UnLockDoor" { s.locked = false }
@@ -82,7 +96,7 @@ enum WidgetActions {
                 WidgetBridge.save(s)
                 WidgetBridge.markAction("\(label)已执行", ok: true)
             } else {
-                WidgetBridge.markAction("\(label)未确认：\(r.message)", ok: false)
+                WidgetBridge.markAction("\(label)未确认：\(res.message)", ok: false)
             }
         } catch {
             WidgetBridge.markAction("\(label)失败：网络未连通", ok: false)

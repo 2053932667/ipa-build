@@ -564,7 +564,7 @@ struct SettingsView: View {
     @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r38 · 1211 小组件自检"
+    static let buildTag = "r39 · 1212 中转小组件"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
@@ -628,6 +628,39 @@ struct SettingsView: View {
                                 diag = WidgetBridge.diagnose()
                             } label: {
                                 Text("重新检测").font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
+                            }
+                        }
+                    }
+                }
+
+                ZoomCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("中转服务器").font(Theme.headline(14)).foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(state.relayLog.isEmpty ? "未推送" : state.relayLog)
+                                .font(Theme.caption(11))
+                                .foregroundStyle(state.relayLog.contains("连不上") ? Theme.danger : Theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Text(Relay.base)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Theme.textSecondary)
+                            .textSelection(.enabled)
+                        Text(state.relayLast.map { "上次推送：\(Self.fmt.string(from: $0))" } ?? "桌面小组件从这里取车况，App 每次同步后自动推送")
+                            .font(Theme.caption(11)).foregroundStyle(Theme.textTertiary)
+                        Text("共享证书没有 App Groups 权限时，小组件就靠这台服务器显示车况和发指令；服务器不可达会自动回落本机直连。")
+                            .font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                        HStack(spacing: 10) {
+                            Button {
+                                state.pushRelayNow()
+                            } label: {
+                                Text("立即推送车况").font(Theme.caption(12))
+                            }
+                            Button {
+                                state.reloadWidgets()
+                            } label: {
+                                Text("刷新小组件").font(Theme.caption(12)).foregroundStyle(Theme.textSecondary)
                             }
                         }
                     }

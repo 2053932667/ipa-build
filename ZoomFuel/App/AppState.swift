@@ -54,6 +54,10 @@ final class AppState: ObservableObject {
     /// 本地累积的行程（APK 同样本地存）
     @Published var trips: [Trip] = []
 
+    /// 中转服务器（小组件的数据源）最近一次推送结果
+    @Published var relayLast: Date?
+    @Published var relayLog = ""
+
     let bag = TokenBag()
     /// 近场蓝牙（数字钥匙）。页面通过它读连接/认证状态
     let ble = BleControl.shared
@@ -467,6 +471,7 @@ final class AppState: ObservableObject {
                              deviceId: creds.deviceId,
                              plate: creds.plate,
                              targetTemp: snap.targetTemp)
+        relayPush(snap)
         // 锁状态变了立刻刷，其余最多 2 分钟刷一次，别把小组件刷太勤
         let changed = lastWidgetLocked != snap.doorsLocked
         if changed || Date().timeIntervalSince(lastWidgetPush) > 120 {
@@ -474,6 +479,47 @@ final class AppState: ObservableObject {
             lastWidgetLocked = snap.doorsLocked
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
         }
+    }
+
+    // MARK: - 中转服务器（小组件主数据源）
+
+    private var lastRelayPush: Date = .distantPast
+
+    private func relayPush(_ snap: VehicleSnapshot) {
+        guard creds.hasCar else { return }
+        // 控车后锁状态变了要立刻推，平时 2 分钟一次
+        let changed = lastWidgetLocked != snap.doorsLocked
+        guard changed || Date().timeIntervalSince(lastRelayPush) > 120 else { return }
+        lastRelayPush = Date()
+        let body = Relay.payload(soc: snap.soc,
+                                 evRange: snap.evRange,
+                                 fuelLiters: snap.fuelLiters,
+                                 fuelRange: snap.fuelRange,
+                                 locked: snap.doorsLocked,
+                                 charging: snap.charging,
+                                 targetTemp: snap.targetTemp,
+                                 plate: creds.plate,
+                                 carToken: creds.carToken,
+                                 communityToken: creds.communityToken,
+                                 carId: creds.carId,
+                                 vin: creds.vin,
+                                 phone: creds.phone)
+        Task { @MainActor in
+            let ok = await Relay.push(body)
+            self.relayLast = Date()
+            self.relayLog = ok ? "已同步到中转服务器" : "中转服务器连不上（\(Relay.base)）"
+        }
+    }
+
+    /// 设置页手动推一次（不节流，也不要求刚同步过）
+    func pushRelayNow() {
+        guard let v = vehicle, creds.hasCar else {
+            relayLog = "还没有车况数据，先刷新一次"
+            return
+        }
+        lastRelayPush = .distantPast
+        relayPush(v)
+        reloadWidgets()
     }
 
     /// 设置页「刷新小组件」按钮：不节流，立刻让小组件重读数据

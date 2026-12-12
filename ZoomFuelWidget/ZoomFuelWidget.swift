@@ -45,14 +45,24 @@ struct QuickProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (QuickEntry) -> Void) {
+        // 快照必须秒回，不能等网络
         completion(QuickEntry(date: .now, state: WidgetBridge.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<QuickEntry>) -> Void) {
-        let entry = QuickEntry(date: .now, state: WidgetBridge.load())
-        // 车况由 App 主动 push 刷新；这里只做个兜底，10 分钟看一次
-        let next = Date().addingTimeInterval(10 * 60)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        // 主源：自己的中转服务器（不依赖 App Group，共享证书也能用）
+        // 兜底：App Group 里有数据就读本地共享容器
+        Task {
+            var state: WidgetCarState
+            if let dict = await Relay.fetchState() {
+                state = WidgetCarState(dict: dict)
+            } else {
+                state = WidgetBridge.load()
+            }
+            let entry = QuickEntry(date: .now, state: state)
+            let next = Date().addingTimeInterval(15 * 60)
+            completion(Timeline(entries: [entry], policy: .after(next)))
+        }
     }
 }
 
