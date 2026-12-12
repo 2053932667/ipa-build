@@ -5,8 +5,8 @@ import Foundation
 ///       小组件 → GET /state 取快照、POST /cmd 让服务器代为调长安接口。
 /// 全部走 HTTPS + 固定 key，服务器地址和 key 必须和 relay.py 里一致。
 enum Relay {
-    /// 你的服务器（宝塔部署的 relay.py，nginx 反代到 HTTPS）
-    static let base = "https://zoom.nohao.online"
+    /// CloudBase 网关（HTTP 网关路由 /relay，路径透传已开启）
+    static let base = "https://zoomfuel-d8gmjdnzv58a3d1dd-1327257758.ap-shanghai.app.tcloudbase.com/relay"
     /// 部署时改成同一个私密串：relay.py 的 RELAY_KEY
     static let key = "zf-2b7c9d41e6"
 
