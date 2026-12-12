@@ -31,6 +31,7 @@ struct CarTabView: View {
     @State private var dragBase: CGPoint?
     @State private var textDragBase: CGPoint?
     @State private var chargeTasks: [JSONObject] = []
+    @State private var airTasks: [JSONObject] = []
 
     private var v: VehicleSnapshot? { state.vehicle }
 
@@ -486,13 +487,13 @@ struct CarTabView: View {
                          busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
                     toggleLock()
                 }
-                wideTile(title: "空调",
-                         subtitle: acOn ? "运行中 \(Int(acTemp))°" : "已关闭 · 设定 \(Int(acTemp))°",
+                wideTile(title: acOn ? "关闭空调" : "开启空调",
+                         subtitle: acOn ? "运行中 · 点击关闭" : "已关闭 · 点击开启 \(Int(acTemp))°",
                          icon: "wind",
                          tint: acOn ? H.green : H.sub,
                          dot: acOn ? H.green : H.faint,
                          busy: acBusy) {
-                    showClimate = true
+                    toggleAir()
                 }
             }
             HStack(spacing: 8 * scale) {
@@ -643,9 +644,14 @@ struct CarTabView: View {
                     .font(.system(size: 34 * scale, weight: .semibold))
                     .foregroundStyle(H.text)
                     .contentTransition(.numericText())
-                Text("车内 \(cabinText) · \(acOn ? "已开启" : "已关闭") · 详情 ›")
+                Text("车内 \(cabinText) · \(acOn ? "已开启" : "已关闭")")
                     .font(.system(size: 8.5 * scale))
                     .foregroundStyle(acOn ? H.green : H.sub)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(airScheduleText)
+                    .font(.system(size: 8.5 * scale, weight: .medium))
+                    .foregroundStyle(airTasks.isEmpty ? H.faint : H.purple)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -785,6 +791,19 @@ struct CarTabView: View {
 
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
+        airTasks = await state.taskList("cyc-open-air")
+    }
+
+    /// 预约空调摘要：有预约显示「预约 07:30 · 26°」，没有显示「未预约」
+    private var airScheduleText: String {
+        guard let t = airTasks.first else { return "未预约" }
+        let raw = t.str("timeHour") ?? t.str("startTime") ?? ""
+        let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
+        let parts = hm.split(separator: ":")
+        let time = parts.count >= 2 ? String(hm.prefix(5)) : "已设置"
+        let temp = t.str("temperature").flatMap(Int.init) ?? 0
+        let tempText = temp > 0 ? " · \(temp)°" : ""
+        return "预约 \(time)\(tempText)"
     }
     private var chargeTag: String {
         guard let v else { return "未同步" }
