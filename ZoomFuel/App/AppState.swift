@@ -410,8 +410,9 @@ final class AppState: ObservableObject {
                                userId: dkUserId)
         show(r.0 ? "「\(label)」已执行" : r.1, ok: r.0)
         if r.0 {
+            optimisticApply(bleName: bleName)
             // 车端执行完到状态回传有延迟：连拉几次，界面不用等用户手动下拉
-            await refreshSoon([1.2, 3.0, 6.0])
+            await refreshSoon([1.0, 2.5, 5.0, 8.0])
         }
     }
 
@@ -578,11 +579,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - 定时刷新（前台每 20s 一次，保证状态不滞后）
+    // MARK: - 定时刷新（前台每 12s 一次，保证状态不滞后）
 
     private var syncLoop: Task<Void, Never>?
 
-    func startAutoSync(interval: TimeInterval = 20) {
+    func startAutoSync(interval: TimeInterval = 12) {
         guard syncLoop == nil else { return }
         syncLoop = Task { [weak self] in
             while !Task.isCancelled {
@@ -695,9 +696,11 @@ final class AppState: ObservableObject {
             // 结果已到手，先放开按钮再刷车况，别让转圈拖到同步结束
             runningCloud = nil
             lastControlChannel = "云端"
-            // 车门/车窗类指令车端执行有 1~3s 延迟，立刻拉还是旧状态，隔几秒多拉几次
+            optimisticApply(cloud)
+            // 车门/车窗/尾门类指令车端执行有 1~3s 延迟，立刻拉还是旧状态，隔几秒多拉几次
             if Self.slowSyncCommands.contains(cloud) {
-                await refreshSoon([3.0, 6.0, 9.0])
+                await refreshSoon([2.0, 4.5, 7.0, 10.0])
+
             } else {
                 await refreshSoon([1.0, 3.0])
             }
@@ -719,6 +722,49 @@ final class AppState: ObservableObject {
         ok=\(r.ok) code=\(r.code) task=\(r.taskId ?? "-")
         msg=\(r.message)
         """
+    }
+
+    /// 指令成功后先把本地状态改掉（车端回传有 1~6s 延迟，界面不用干等）
+    private func optimisticApply(_ cloud: String) {
+        guard var snap = vehicle else { return }
+        switch cloud {
+        case "OpenTrunk", "TrunkUp":
+            snap.trunkOpen = true
+        case "CloseTrunk", "TrunkDown":
+            snap.trunkOpen = false
+        case "LockDoor":
+            snap.doorsLocked = true
+        case "UnLockDoor":
+            snap.doorsLocked = false
+        case "OpenWindow", "WindowSlit":
+            snap.windowOpen = true
+        case "CloseWindow":
+            snap.windowOpen = false
+        case "SunshadeOpen", "SkyWindowLiftUp":
+            snap.sunshadeOpen = true
+        case "SunshadeClose", "CloseDormer":
+            snap.sunshadeOpen = false
+        case "OpenAir":
+            snap.climateOn = true
+        case "CloseAir":
+            snap.climateOn = false
+        default:
+            return
+        }
+        vehicle = snap
+        publishWidgetFromCache()
+    }
+
+    private func optimisticApply(bleName: String) {
+        switch bleName {
+        case "openTrunk": optimisticApply("OpenTrunk")
+        case "closeTrunk": optimisticApply("CloseTrunk")
+        case "lockCar": optimisticApply("LockDoor")
+        case "unlockCar": optimisticApply("UnLockDoor")
+        case "openWindow": optimisticApply("OpenWindow")
+        case "closeWindow": optimisticApply("CloseWindow")
+        default: break
+        }
     }
 
     /// 服务端这次是不是在要控车密码

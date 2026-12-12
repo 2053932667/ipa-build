@@ -128,15 +128,19 @@ extension VehicleSnapshot {
         let doorFields = ["leftFrontDoor", "leftFrontDoorStatus", "rightFrontDoor",
                           "rightFrontDoorStatus", "leftRearDoor", "rightRearDoor",
                           "driverDoor"].compactMap { d.int($0) }
-        doorOpen = doorFields.isEmpty ? nil : doorFields.contains { $0 == 1 }
+        doorOpen = doorFields.isEmpty ? nil : doorFields.contains { $0 != 0 }
 
         // 车窗字段在服务端有个双 r 的拼写错误（leftFrontDoorrWindow），两个都试
         let windows = ["leftFrontDoorWindow", "leftFrontDoorrWindow",
                        "rightFrontDoorWindow", "leftRearDoorWindow", "rightRearDoorWindow"]
         windowOpen = windows.contains { (d.int($0) ?? 0) > 0 }
         windowSlit = windows.contains { (d.int($0) ?? 0) > 0 && (d.int($0) ?? 0) < 30 }
-        trunkOpen = b("trunkDoorStatus") || b("trunkStatus")
-        sunshadeOpen = b("sunShadeStatus") || b("sunroofStatus")
+        // 尾门字段同名不同值：不同车型会回 1/2/3（开）或 0（关），这里非 0 一律算开
+        let trunkFields = ["trunkDoorStatus", "trunkStatus", "trunkDoor",
+                           "backDoorStatus", "tailgateStatus", "electricTailgateStatus"]
+        trunkOpen = trunkFields.contains { (d.int($0) ?? 0) != 0 }
+        sunshadeOpen = ["sunShadeStatus", "sunshadeStatus", "sunroofStatus", "skyWindowStatus"]
+            .contains { (d.int($0) ?? 0) != 0 }
 
         // chargeStatus: 1=充电中（其余取值未穷举，按 App 口径 >=1 且插枪视为充电）
         let gun = i("acChargeGunConnectionState")
