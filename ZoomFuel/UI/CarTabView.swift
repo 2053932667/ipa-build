@@ -30,6 +30,7 @@ struct CarTabView: View {
     @State private var acTemp: Double = 26
     @State private var dragBase: CGPoint?
     @State private var textDragBase: CGPoint?
+    @State private var chargeTasks: [JSONObject] = []
 
     private var v: VehicleSnapshot? { state.vehicle }
 
@@ -78,6 +79,7 @@ struct CarTabView: View {
         .background(homeBackground)
         .task {
             await state.refreshVehicle()
+            await loadTasks()
             syncACTemp()
             state.startAutoSync()
             await autoBle()
@@ -88,6 +90,7 @@ struct CarTabView: View {
             case .active:
                 Task {
                     await state.refreshVehicle()
+                    await loadTasks()
                     state.startAutoSync()
                     await ble.reevaluateOnForeground()
                     if !ble.isConnected { await autoBle() }
@@ -475,17 +478,22 @@ struct CarTabView: View {
                     .background(Capsule().fill(H.cardHi))
             }
             HStack(spacing: 8 * scale) {
-                bigTile(title: lockTitle,
-                        subtitle: (v?.doorsLocked == true) ? "点击解锁" : "点击锁车",
-                        icon: lockIcon,
-                        tint: H.purple,
-                        dot: lockDotColor,
-                        busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
+                wideTile(title: lockTitle,
+                         subtitle: (v?.doorsLocked == true) ? "点击解锁" : "点击锁车",
+                         icon: lockIcon,
+                         tint: H.purple,
+                         dot: lockDotColor,
+                         busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
                     toggleLock()
                 }
-                .aspectRatio(1, contentMode: .fit)
-                acCard
-                    .aspectRatio(1, contentMode: .fit)
+                wideTile(title: "空调",
+                         subtitle: acOn ? "运行中 \(Int(acTemp))°" : "已关闭 · 设定 \(Int(acTemp))°",
+                         icon: "wind",
+                         tint: acOn ? H.green : H.sub,
+                         dot: acOn ? H.green : H.faint,
+                         busy: acBusy) {
+                    showClimate = true
+                }
             }
             HStack(spacing: 8 * scale) {
                 smallTile(title: "车窗", icon: "rectangle.split.3x1") { showAll = true }
@@ -605,8 +613,9 @@ struct CarTabView: View {
     }
 
     private var acCard: some View {
-        VStack(alignment: .leading, spacing: 4 * scale) {
-            HStack(spacing: 6 * scale) {
+        VStack(alignment: .leading, spacing: 3 * scale) {
+            // 顶部：图标 + 名称 + 开关
+            HStack(spacing: 5 * scale) {
                 Image(systemName: "wind")
                     .font(.system(size: 13 * scale, weight: .semibold))
                     .foregroundStyle(acOn ? H.green : H.sub)
@@ -614,67 +623,59 @@ struct CarTabView: View {
                     .font(.system(size: 12 * scale, weight: .semibold))
                     .foregroundStyle(H.text)
                 Spacer(minLength: 0)
-                // 开关
                 Button(action: toggleAir) {
                     ZStack(alignment: acOn ? .trailing : .leading) {
                         Capsule()
                             .fill(acOn ? H.green.opacity(0.85) : Color.white.opacity(0.12))
-                            .frame(width: 34 * scale, height: 19 * scale)
+                            .frame(width: 36 * scale, height: 20 * scale)
                         Circle()
                             .fill(.white)
-                            .frame(width: 15 * scale, height: 15 * scale)
+                            .frame(width: 16 * scale, height: 16 * scale)
                             .padding(.horizontal, 2 * scale)
                     }
                 }
                 .buttonStyle(.plain)
                 .disabled(acBusy)
             }
-            Spacer(minLength: 2)
-            VStack(alignment: .leading, spacing: 3 * scale) {
-                HStack(alignment: .lastTextBaseline, spacing: 4 * scale) {
-                    Text("\(Int(acTemp))°")
-                        .font(.system(size: 30 * scale, weight: .semibold))
-                        .foregroundStyle(H.text)
-                        .contentTransition(.numericText())
-                    Text("设定")
-                        .font(.system(size: 9 * scale))
-                        .foregroundStyle(H.faint)
-                }
-                Text("\(cabinText) · \(acOn ? "已开启" : "已关闭")")
-                    .font(.system(size: 9 * scale))
+            // 中间：大温度 + 车内温度，点进详情（可设预约空调）
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(Int(acTemp))°")
+                    .font(.system(size: 34 * scale, weight: .semibold))
+                    .foregroundStyle(H.text)
+                    .contentTransition(.numericText())
+                Text("车内 \(cabinText) · \(acOn ? "已开启" : "已关闭") · 详情 ›")
+                    .font(.system(size: 8.5 * scale))
                     .foregroundStyle(acOn ? H.green : H.sub)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { showClimate = true }
-            Spacer(minLength: 2)
-            HStack(spacing: 8 * scale) {
+            Spacer(minLength: 0)
+            // 底部：大号 − / +
+            HStack(spacing: 6 * scale) {
                 Button { adjustTemp(-1) } label: {
                     Image(systemName: "minus")
-                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .font(.system(size: 16 * scale, weight: .bold))
                         .foregroundStyle(H.text)
-                        .frame(width: 32 * scale, height: 26 * scale)
-                        .background(RoundedRectangle(cornerRadius: 8 * scale).fill(H.cardHi))
+                        .frame(maxWidth: .infinity, minHeight: 34 * scale)
+                        .background(RoundedRectangle(cornerRadius: 9 * scale).fill(H.cardHi))
                 }
                 .buttonStyle(.plain)
                 .disabled(acBusy)
                 Button { adjustTemp(1) } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .font(.system(size: 16 * scale, weight: .bold))
                         .foregroundStyle(H.text)
-                        .frame(width: 32 * scale, height: 26 * scale)
-                        .background(RoundedRectangle(cornerRadius: 8 * scale).fill(H.cardHi))
+                        .frame(maxWidth: .infinity, minHeight: 34 * scale)
+                        .background(RoundedRectangle(cornerRadius: 9 * scale).fill(H.cardHi))
                 }
                 .buttonStyle(.plain)
                 .disabled(acBusy)
-                Spacer(minLength: 0)
-                if acBusy {
-                    ProgressView().progressViewStyle(.circular)
-                        .tint(H.purple).scaleEffect(0.6)
-                }
             }
         }
-        .padding(10 * scale)
+        .padding(9 * scale)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
@@ -682,6 +683,54 @@ struct CarTabView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
                     .stroke(acOn ? H.green.opacity(0.45) : H.stroke, lineWidth: 1))
         )
+    }
+
+    private func wideTile(title: String, subtitle: String, icon: String,
+                          tint: Color, dot: Color, busy: Bool,
+                          action: @escaping () -> Void) -> some View {
+        Button {
+            guard !busy else { return }
+            action()
+        } label: {
+            HStack(spacing: 10 * scale) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                        .fill(H.cardHi)
+                        .frame(width: 34 * scale, height: 34 * scale)
+                    if busy {
+                        ProgressView().progressViewStyle(.circular)
+                            .tint(H.purple).scaleEffect(0.65)
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: 16 * scale, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3 * scale) {
+                    Text(title)
+                        .font(.system(size: 15 * scale, weight: .semibold))
+                        .foregroundStyle(H.text)
+                    Text(subtitle)
+                        .font(.system(size: 9.5 * scale))
+                        .foregroundStyle(H.sub)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(dot)
+                    .frame(width: 6 * scale, height: 6 * scale)
+            }
+            .padding(.horizontal, 12 * scale)
+            .frame(maxWidth: .infinity)
+            .frame(height: 62 * scale)
+            .background(
+                RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                    .fill(H.cardHi.opacity(0.55))
+                    .overlay(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                        .stroke(H.stroke, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func smallTile(title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -722,6 +771,21 @@ struct CarTabView: View {
     }
 
     private var chargeValue: String { "\(v?.soc ?? 0)%" }
+
+    /// 预约充电摘要：开着显示「预约 22:00 · 已开启」，关/空显示「预约充电未开启」
+    private var chargeScheduleText: String {
+        guard let t = chargeTasks.first else { return "预约充电 · 未设置" }
+        let active = t.str("active") ?? t.str("status") ?? ""
+        let start = t.str("timeHour") ?? t.str("startTime") ?? ""
+        let hm = start.split(separator: " ").last.map(String.init) ?? start
+        let time = hm.count >= 5 ? String(hm.prefix(5)) : "已设置"
+        let off = active == "false" || active == "0" || active.lowercased() == "disable"
+        return off ? "预约 \(time) · 已停用" : "预约 \(time) · 已开启"
+    }
+
+    private func loadTasks() async {
+        chargeTasks = await state.taskList("charge")
+    }
     private var chargeTag: String {
         guard let v else { return "未同步" }
         if v.charging { return "充电中" }
@@ -776,7 +840,8 @@ struct CarTabView: View {
                 VStack(spacing: 8 * scale) {
                     infoCard(icon: "bolt.fill", tint: H.green, tag: chargeTag,
                              value: chargeValue, subtitle: chargeSubtitle,
-                             minHeight: 78) { showCharge = true }
+                             footnote: chargeScheduleText,
+                             minHeight: 88) { showCharge = true }
                     infoCard(icon: "shield.lefthalf.filled", tint: H.text, tag: sentryTag,
                              value: sentryValue, subtitle: "哨兵 · 点按设置",
                              minHeight: 78) { showGuard = true }
@@ -812,6 +877,7 @@ struct CarTabView: View {
 
     private func infoCard(icon: String, tint: Color, tag: String,
                           value: String, subtitle: String,
+                          footnote: String? = nil,
                           minHeight: CGFloat = 84,
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -838,6 +904,13 @@ struct CarTabView: View {
                     .font(.system(size: 9 * scale))
                     .foregroundStyle(H.faint)
                     .lineLimit(1)
+                if let footnote {
+                    Text(footnote)
+                        .font(.system(size: 8.5 * scale, weight: .medium))
+                        .foregroundStyle(H.purple.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
             .padding(11 * scale)
             .frame(maxWidth: .infinity, minHeight: minHeight * scale, alignment: .leading)

@@ -5,6 +5,8 @@ struct ClimateView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var targetTemp: Double = 24
     @State private var loaded = false
+    @State private var showAirSchedule = false
+    @State private var airTask: JSONObject?
     @AppStorage("climate.lastTemp") private var lastTemp: Double = 26
 
     private var v: VehicleSnapshot? { state.vehicle }
@@ -14,6 +16,7 @@ struct ClimateView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     tempCard
+                    scheduleCard
                     togglesCard
                     seatsCard
                     Text("同一座椅加热与通风互斥，开一个另一个自动关。前除霜参数是 2=开、1=关，和别的指令相反。")
@@ -33,6 +36,13 @@ struct ClimateView: View {
                         .foregroundStyle(Theme.accent)
                 }
             }
+        }
+        .task { airTask = await state.taskList("cyc-open-air").first }
+        .sheet(isPresented: $showAirSchedule) {
+            AirScheduleView(task: airTask, reload: {
+                Task { airTask = await state.taskList("cyc-open-air").first }
+            })
+            .environmentObject(state)
         }
         .onAppear {
             guard !loaded else { return }
@@ -88,6 +98,48 @@ struct ClimateView: View {
                 }
             }
         }
+    }
+
+    /// 预约空调入口
+    private var scheduleCard: some View {
+        ZoomCard(padding: 4) {
+            Button { showAirSchedule = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.badge.checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.cardHi))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("预约空调").font(Theme.body(14)).foregroundStyle(Theme.text)
+                        Text(scheduleText)
+                            .font(Theme.caption(11))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    Spacer()
+                    Text(airTask == nil ? "去设置" : "修改")
+                        .font(Theme.caption(11))
+                        .foregroundStyle(Theme.accent)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var scheduleText: String {
+        guard let t = airTask else { return "未预约 · 可设定每日定时开空调" }
+        let raw = t.str("timeHour") ?? t.str("startTime") ?? ""
+        let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
+        let weeks = t.str("weeks") ?? ""
+        let day = weeks == "1,2,3,4,5,6,7" ? "每天" : (weeks == "1,2,3,4,5" ? "工作日" : "")
+        let tTemp = t.str("temperature").flatMap(Int.init)
+        return "已预约 \(hm) \(day)" + (tTemp.map { " · \($0)°" } ?? "")
     }
 
     private var togglesCard: some View {
