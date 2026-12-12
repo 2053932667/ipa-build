@@ -136,10 +136,11 @@ extension VehicleSnapshot {
         windowOpen = windows.contains { (d.int($0) ?? 0) > 0 }
         windowSlit = windows.contains { (d.int($0) ?? 0) > 0 && (d.int($0) ?? 0) < 30 }
         // 尾门字段同名不同值：不同车型会回 1/2/3（开）或 0（关），这里非 0 一律算开
-        let trunkFields = ["trunkDoorStatus", "trunkStatus", "trunkDoor",
+        let trunkFields = ["trunk", "trunkDoorStatus", "trunkStatus", "trunkDoor",
                            "backDoorStatus", "tailgateStatus", "electricTailgateStatus"]
         trunkOpen = trunkFields.contains { (d.int($0) ?? 0) != 0 }
-        sunshadeOpen = ["sunShadeStatus", "sunshadeStatus", "sunroofStatus", "skyWindowStatus"]
+        sunshadeOpen = ["sunShadeStatus", "sunshadeStatus", "sunroofStatus",
+                        "sunroof", "skyWindowStatus", "skyWindowDegree"]
             .contains { (d.int($0) ?? 0) != 0 }
 
         // chargeStatus: 1=充电中（其余取值未穷举，按 App 口径 >=1 且插枪视为充电）
