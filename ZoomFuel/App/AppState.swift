@@ -436,8 +436,8 @@ final class AppState: ObservableObject {
             case "find":
                 await perform("RemoteSearchCar")
             case "climate":
-                // 空调要带温度：用车端当前设定温度，没有就用 24℃
-                let t = vehicle?.targetTemp ?? 24
+                // 空调要带温度：开着取车端设定，关着取上次用过的温度
+                let t = climateTarget(vehicle)
                 await perform("OpenAir", params: ["temperature": "\(Int(t))"])
             case "window":
                 await perform("CloseWindow")
@@ -470,7 +470,7 @@ final class AppState: ObservableObject {
                              phone: creds.phone,
                              deviceId: creds.deviceId,
                              plate: creds.plate,
-                             targetTemp: snap.targetTemp)
+                             targetTemp: climateTarget(snap))
         relayPush(snap)
         // 锁状态变了立刻刷，其余最多 30 秒刷一次，让小组件跟得上
         let changed = lastWidgetLocked != snap.doorsLocked
@@ -497,7 +497,7 @@ final class AppState: ObservableObject {
                                  fuelRange: snap.fuelRange,
                                  locked: snap.doorsLocked,
                                  charging: snap.charging,
-                                 targetTemp: snap.targetTemp,
+                                 targetTemp: climateTarget(snap),
                                  plate: creds.plate,
                                  carToken: creds.carToken,
                                  communityToken: creds.communityToken,
@@ -510,6 +510,15 @@ final class AppState: ObservableObject {
             self.relayLast = Date()
             self.relayLog = ok ? "已同步到中转服务器" : "中转服务器连不上（\(Relay.base)）"
         }
+    }
+
+    /// 空调设定温度：开着以车端为准，关着用上一次设置的温度，别每次退回 32°
+    private func climateTarget(_ snap: VehicleSnapshot?) -> Double {
+        guard let snap else { return UserDefaults.standard.object(forKey: "climate.lastTemp") as? Double ?? 26 }
+        if snap.climateOn, (18...32).contains(snap.targetTemp) { return snap.targetTemp }
+        if let last = UserDefaults.standard.object(forKey: "climate.lastTemp") as? Double,
+           (18...32).contains(last) { return last }
+        return (18...32).contains(snap.targetTemp) ? snap.targetTemp : 26
     }
 
     /// 设置页手动推一次（不节流，也不要求刚同步过）

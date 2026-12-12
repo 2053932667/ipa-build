@@ -20,6 +20,13 @@ struct CarTabView: View {
     @State private var showBle = false
     @State private var confirmUnlock = false
     @State private var confirmTrunk = false
+    // 车图位置/大小：拖动调整，双击复位（沿用上次的位置）
+    @AppStorage("home.carDX") private var carDX: Double = 26
+    @AppStorage("home.carDY") private var carDY: Double = 4
+    @AppStorage("home.carZoom") private var carZoom: Double = 1.42
+    // 空调卡上的设定温度（优先取车端设置）
+    @State private var acTemp: Double = 26
+    @State private var dragBase: CGPoint?
 
     private var v: VehicleSnapshot? { state.vehicle }
 
@@ -68,9 +75,11 @@ struct CarTabView: View {
         .background(homeBackground)
         .task {
             await state.refreshVehicle()
+            syncACTemp()
             state.startAutoSync()
             await autoBle()
         }
+        .onChange(of: v?.targetTemp) { _, _ in syncACTemp() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -251,12 +260,14 @@ struct CarTabView: View {
                 }
                 .padding(.top, -2)
 
-                VStack(alignment: .leading, spacing: 7 * scale) {
+                VStack(alignment: .leading, spacing: 8 * scale) {
                     metricLine(tint: H.purple,
+                               percent: Double(v?.soc ?? 0),
                                text: "\(v?.soc ?? 0)% · \(v?.evRange ?? 0) km",
                                detail: String(format: "%.1f kWh", batteryKwh))
                     if hasFuel {
                         metricLine(tint: H.orange,
+                                   percent: Double(max(0, fuelPercent)),
                                    text: "\(fuelPercent)% · \(v?.fuelRange ?? 0) km",
                                    detail: String(format: "%.0f L", v?.fuelLiters ?? 0))
                     }
@@ -270,15 +281,32 @@ struct CarTabView: View {
         .frame(minHeight: 196 * scale, alignment: .top)
     }
 
-    private func metricLine(tint: Color, text: String, detail: String) -> some View {
-        HStack(spacing: 7 * scale) {
-            Circle().fill(tint).frame(width: 7, height: 7)
-            Text(text)
-                .font(.system(size: 12 * scale, weight: .semibold))
-                .foregroundStyle(H.text)
-            Text(detail)
-                .font(.system(size: 10 * scale))
-                .foregroundStyle(H.faint)
+    private func metricLine(tint: Color, percent: Double,
+                            text: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 5 * scale) {
+            HStack(spacing: 7 * scale) {
+                Circle().fill(tint).frame(width: 7, height: 7)
+                Text(text)
+                    .font(.system(size: 12 * scale, weight: .semibold))
+                    .foregroundStyle(H.text)
+                Text(detail)
+                    .font(.system(size: 10 * scale))
+                    .foregroundStyle(H.faint)
+            }
+            Capsule()
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 118 * scale, height: 4 * scale)
+                .overlay(alignment: .leading) {
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(tint)
+                            .frame(width: max(4 * scale,
+                                              geo.size.width * CGFloat(min(100, max(0, percent))) / 100),
+                                   height: 4 * scale)
+                    }
+                    .frame(width: 118 * scale, height: 4 * scale)
+                }
+                .padding(.leading, 14 * scale)
         }
     }
 
@@ -287,8 +315,8 @@ struct CarTabView: View {
         Image(state.paint.asset)
             .resizable()
             .scaledToFit()
-            .frame(height: 152 * scale)
-            .frame(width: 262 * scale, alignment: .trailing)
+            .frame(height: 168 * scale * carZoom)
+            .frame(width: 300 * scale * carZoom, alignment: .trailing)
             .clipped()
             .mask(
                 LinearGradient(stops: [
@@ -303,6 +331,20 @@ struct CarTabView: View {
                                center: .center, startRadius: 8, endRadius: 150 * scale)
                     .offset(y: 10 * scale)
             )
+            .offset(x: carDX * scale, y: carDY * scale)
+            .gesture(
+                DragGesture()
+                    .onChanged { g in
+                        if dragBase == nil { dragBase = CGPoint(x: carDX, y: carDY) }
+                        let base = dragBase ?? .zero
+                        carDX = min(220, max(-160, Double(base.x) + Double(g.translation.width) / Double(scale)))
+                        carDY = min(90, max(-60, Double(base.y) + Double(g.translation.height) / Double(scale)))
+                    }
+                    .onEnded { _ in dragBase = nil }
+            )
+            .onTapGesture(count: 2) {
+                carDX = 26; carDY = 4; carZoom = 1.42
+            }
             .onLongPressGesture { showPaint = true }
     }
 
@@ -426,12 +468,9 @@ struct CarTabView: View {
                         busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
                     toggleLock()
                 }
-                bigTile(title: "空调",
-                        subtitle: (v?.climateOn == true) ? "已开启" : "已关闭",
-                        icon: "wind",
-                        tint: H.text,
-                        dot: (v?.climateOn == true) ? H.green : H.faint,
-                        busy: false) { showClimate = true }
+                .aspectRatio(1, contentMode: .fit)
+                acCard
+                    .aspectRatio(1, contentMode: .fit)
             }
             HStack(spacing: 8 * scale) {
                 smallTile(title: "车窗", icon: "rectangle.split.3x1") { showAll = true }
@@ -506,6 +545,128 @@ struct CarTabView: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
+    }
+
+
+    // MARK: - 空调正方形卡（开关 + 调温 + 当前车内温度）
+
+    private var acBusy: Bool { state.isRunning("OpenAir") || state.isRunning("CloseAir") }
+    private var acOn: Bool { v?.climateOn == true }
+    private var cabinText: String {
+        guard let v else { return "车内 --°" }
+        return "车内 \(Int(v.cabinTemp.rounded()))°"
+    }
+
+    /// 有车端设置就用车端的，关着的时候用上次的设定，不再每次 32°
+    private func syncACTemp() {
+        guard let v else { return }
+        if v.climateOn, (18...32).contains(v.targetTemp) {
+            acTemp = v.targetTemp
+        } else if let last = UserDefaults.standard.object(forKey: "climate.lastTemp") as? Double,
+                  (18...32).contains(last) {
+            acTemp = last
+        } else if (18...32).contains(v.targetTemp) {
+            acTemp = v.targetTemp
+        } else {
+            acTemp = 26
+        }
+    }
+
+    private func adjustTemp(_ delta: Double) {
+        acTemp = min(32, max(18, acTemp + delta))
+        UserDefaults.standard.set(acTemp, forKey: "climate.lastTemp")
+        guard acOn else { return }
+        Task { await state.perform("OpenAir", params: ["temperature": "\(Int(acTemp))"]) }
+    }
+
+    private func toggleAir() {
+        guard !acBusy else { return }
+        UserDefaults.standard.set(acTemp, forKey: "climate.lastTemp")
+        if acOn {
+            Task { await state.perform("CloseAir") }
+        } else {
+            Task { await state.perform("OpenAir", params: ["temperature": "\(Int(acTemp))"]) }
+        }
+    }
+
+    private var acCard: some View {
+        VStack(alignment: .leading, spacing: 4 * scale) {
+            HStack(spacing: 6 * scale) {
+                Image(systemName: "wind")
+                    .font(.system(size: 13 * scale, weight: .semibold))
+                    .foregroundStyle(acOn ? H.green : H.sub)
+                Text("空调")
+                    .font(.system(size: 12 * scale, weight: .semibold))
+                    .foregroundStyle(H.text)
+                Spacer(minLength: 0)
+                // 开关
+                Button(action: toggleAir) {
+                    ZStack(alignment: acOn ? .trailing : .leading) {
+                        Capsule()
+                            .fill(acOn ? H.green.opacity(0.85) : Color.white.opacity(0.12))
+                            .frame(width: 34 * scale, height: 19 * scale)
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 15 * scale, height: 15 * scale)
+                            .padding(.horizontal, 2 * scale)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(acBusy)
+            }
+            Spacer(minLength: 2)
+            VStack(alignment: .leading, spacing: 3 * scale) {
+                HStack(alignment: .lastTextBaseline, spacing: 4 * scale) {
+                    Text("\(Int(acTemp))°")
+                        .font(.system(size: 30 * scale, weight: .semibold))
+                        .foregroundStyle(H.text)
+                        .contentTransition(.numericText())
+                    Text("设定")
+                        .font(.system(size: 9 * scale))
+                        .foregroundStyle(H.faint)
+                }
+                Text("\(cabinText) · \(acOn ? "已开启" : "已关闭")")
+                    .font(.system(size: 9 * scale))
+                    .foregroundStyle(acOn ? H.green : H.sub)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showClimate = true }
+            Spacer(minLength: 2)
+            HStack(spacing: 8 * scale) {
+                Button { adjustTemp(-1) } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .foregroundStyle(H.text)
+                        .frame(width: 32 * scale, height: 26 * scale)
+                        .background(RoundedRectangle(cornerRadius: 8 * scale).fill(H.cardHi))
+                }
+                .buttonStyle(.plain)
+                .disabled(acBusy)
+                Button { adjustTemp(1) } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .foregroundStyle(H.text)
+                        .frame(width: 32 * scale, height: 26 * scale)
+                        .background(RoundedRectangle(cornerRadius: 8 * scale).fill(H.cardHi))
+                }
+                .buttonStyle(.plain)
+                .disabled(acBusy)
+                Spacer(minLength: 0)
+                if acBusy {
+                    ProgressView().progressViewStyle(.circular)
+                        .tint(H.purple).scaleEffect(0.6)
+                }
+            }
+        }
+        .padding(10 * scale)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                .fill(H.cardHi.opacity(0.65))
+                .overlay(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                    .stroke(acOn ? H.green.opacity(0.45) : H.stroke, lineWidth: 1))
+        )
     }
 
     private func smallTile(title: String, icon: String, action: @escaping () -> Void) -> some View {

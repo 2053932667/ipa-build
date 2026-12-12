@@ -5,6 +5,7 @@ struct ClimateView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var targetTemp: Double = 24
     @State private var loaded = false
+    @AppStorage("climate.lastTemp") private var lastTemp: Double = 26
 
     private var v: VehicleSnapshot? { state.vehicle }
 
@@ -34,9 +35,16 @@ struct ClimateView: View {
             }
         }
         .onAppear {
-            if !loaded, let v {
-                targetTemp = min(32, max(18, v.targetTemp))
-                loaded = true
+            guard !loaded else { return }
+            loaded = true
+            guard let v else { targetTemp = lastTemp; return }
+            // 空调开着就用车上当前的设定；关着就用上次用过的温度，避免每次都跳到 32°
+            if v.climateOn, (18...32).contains(v.targetTemp) {
+                targetTemp = v.targetTemp
+            } else if (18...32).contains(lastTemp) {
+                targetTemp = lastTemp
+            } else {
+                targetTemp = (18...32).contains(v.targetTemp) ? v.targetTemp : 26
             }
         }
     }
@@ -59,6 +67,7 @@ struct ClimateView: View {
                 Slider(value: $targetTemp, in: 18...32, step: 1, onEditingChanged: { editing in
                     // 只在松手时下发，避免拖动过程中连发触发 999
                     guard !editing, loaded else { return }
+                    lastTemp = targetTemp
                     Task {
                         await state.perform("OpenAir", params: ["temperature": "\(Int(targetTemp))"])
                     }
