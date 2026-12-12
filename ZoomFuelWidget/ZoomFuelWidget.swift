@@ -44,6 +44,13 @@ struct QuickProvider: TimelineProvider {
             } else {
                 state = WidgetBridge.load()
             }
+            // 本机正在执行的指令优先保留，用于画转圈
+            let local = WidgetBridge.load()
+            if !local.busyAction.isEmpty,
+               Date().timeIntervalSince(local.busyAt) < 45 {
+                state.busyAction = local.busyAction
+                state.busyAt = local.busyAt
+            }
             let entry = QuickEntry(date: .now, state: state)
             // 3 分钟一轮：比默认 15 分钟快得多，又不至于很快烧光 WidgetKit 预算
             let gap: TimeInterval = state.updatedAt == .distantPast ? 60 : 180
@@ -160,8 +167,18 @@ enum QuickKind {
 private struct CircleTile: View {
     let kind: QuickKind
     let locked: Bool?
+    var busyAction: String = ""
     var diameter: CGFloat = 42
     var iconSize: CGFloat = 15
+
+    private var isBusy: Bool {
+        switch kind {
+        case .toggleLock: return busyAction == "lock" || busyAction == "unlock"
+        case .climate:    return busyAction == "climate"
+        case .trunk:      return busyAction == "trunk"
+        case .find:       return busyAction == "find"
+        }
+    }
 
     private var title: String {
         switch kind {
@@ -190,9 +207,16 @@ private struct CircleTile: View {
                         Circle().stroke(Color.white.opacity(0.10), lineWidth: 1)
                     )
                     .frame(width: diameter, height: diameter)
-                Image(systemName: icon)
-                    .font(.system(size: iconSize, weight: .medium))
-                    .foregroundStyle(WTheme.text)
+                if isBusy {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(WTheme.accent)
+                        .scaleEffect(0.62)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: iconSize, weight: .medium))
+                        .foregroundStyle(WTheme.text)
+                }
             }
             Text(title)
                 .font(.system(size: 9, weight: .medium))
@@ -271,12 +295,17 @@ private struct SmallView: View {
                 ActionNote(state: s)
                 SelfCheck(state: s)
                 Spacer(minLength: 0)
+                if synced {
+                    Text(s.updatedAt, style: .time)
+                        .font(.system(size: 9))
+                        .foregroundStyle(WTheme.sub)
+                }
             }
             HStack(spacing: 4) {
-                CircleTile(kind: .toggleLock, locked: s.locked, diameter: 38, iconSize: 14)
-                CircleTile(kind: .climate, locked: s.locked, diameter: 38, iconSize: 14)
-                CircleTile(kind: .trunk, locked: s.locked, diameter: 38, iconSize: 14)
-                CircleTile(kind: .find, locked: s.locked, diameter: 38, iconSize: 14)
+                CircleTile(kind: .toggleLock, locked: s.locked, busyAction: s.busyAction, diameter: 38, iconSize: 14)
+                CircleTile(kind: .climate, locked: s.locked, busyAction: s.busyAction, diameter: 38, iconSize: 14)
+                CircleTile(kind: .trunk, locked: s.locked, busyAction: s.busyAction, diameter: 38, iconSize: 14)
+                CircleTile(kind: .find, locked: s.locked, busyAction: s.busyAction, diameter: 38, iconSize: 14)
             }
         }
         .padding(10)
@@ -320,10 +349,10 @@ private struct MediumView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                CircleTile(kind: .toggleLock, locked: s.locked, diameter: 40, iconSize: 15)
-                CircleTile(kind: .climate, locked: s.locked, diameter: 40, iconSize: 15)
-                CircleTile(kind: .trunk, locked: s.locked, diameter: 40, iconSize: 15)
-                CircleTile(kind: .find, locked: s.locked, diameter: 40, iconSize: 15)
+                CircleTile(kind: .toggleLock, locked: s.locked, busyAction: s.busyAction, diameter: 40, iconSize: 15)
+                CircleTile(kind: .climate, locked: s.locked, busyAction: s.busyAction, diameter: 40, iconSize: 15)
+                CircleTile(kind: .trunk, locked: s.locked, busyAction: s.busyAction, diameter: 40, iconSize: 15)
+                CircleTile(kind: .find, locked: s.locked, busyAction: s.busyAction, diameter: 40, iconSize: 15)
             }
         }
         .padding(12)

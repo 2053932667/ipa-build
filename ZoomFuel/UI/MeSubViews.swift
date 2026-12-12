@@ -559,12 +559,13 @@ struct ReportView: View {
 // MARK: - 设置
 
 struct SettingsView: View {
+    @State private var pinInput = ""
     @EnvironmentObject private var state: AppState
     @State private var showLogout = false
     @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r41 · 1212 圆钮+充电+快刷"
+    static let buildTag = "r42 · 1212 控车码+更新时间+转圈"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
@@ -767,6 +768,30 @@ struct SettingsView: View {
                         }
                         Text("服务端对涉车指令会要控车密码（就是官方 App 里的控车码）。第一次输入成功后本机记住，后面自动带上，不再打断你。密码只存在 Keychain，重装不丢。")
                             .font(Theme.caption(11)).foregroundStyle(Theme.textSecondary)
+                        HStack(spacing: 8) {
+                            TextField("输入 6 位控车码", text: $pinInput)
+                                .keyboardType(.numberPad)
+                                .textContentType(.oneTimeCode)
+                                .font(Theme.caption(13))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.cardHi))
+                                .foregroundStyle(Theme.text)
+                            Button("保存并同步") {
+                                let v = pinInput.trimmingCharacters(in: .whitespaces)
+                                guard v.count >= 4 else {
+                                    state.show("控车码至少 4 位", ok: false)
+                                    return
+                                }
+                                PinVault.save(v)
+                                pinInput = ""
+                                state.pushRelayNow()
+                                state.show("控车码已保存，组件控车时服务端会带上", ok: true)
+                            }
+                            .font(Theme.caption(12))
+                            .foregroundStyle(Theme.accent)
+                            .disabled(pinInput.trimmingCharacters(in: .whitespaces).count < 4)
+                        }
                         if PinVault.hasPin {
                             Button("清除已记住的控车密码") {
                                 PinVault.clear()

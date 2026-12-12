@@ -30,6 +30,13 @@ enum WidgetActions {
 
     static func run(_ action: String) async {
         guard let (cloud, label) = cloudCommand(for: action) else { return }
+        // 先亮「转圈」，让组件立刻知道这条指令正在执行
+        WidgetBridge.markBusy(action)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
+        defer {
+            WidgetBridge.markBusy("")
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetBridge.widgetKind)
+        }
         var s = WidgetBridge.load()
         var params: [String: String] = [:]
         if cloud == "OpenAir" {

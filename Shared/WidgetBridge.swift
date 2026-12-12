@@ -55,6 +55,22 @@ enum WidgetBridge {
         store.removeObject(forKey: key)
     }
 
+    /// 组件里点按键后立刻标记「执行中」，让下一次刷新能画出转圈
+    static func markBusy(_ action: String) {
+        var s = load()
+        s.busyAction = action
+        s.busyAt = action.isEmpty ? .distantPast : Date()
+        save(s)
+    }
+
+    /// 正在执行的动作（超过 45 秒视为超时，避免一直转圈）
+    static func busyAction() -> String {
+        let s = load()
+        guard !s.busyAction.isEmpty,
+              Date().timeIntervalSince(s.busyAt) < 45 else { return "" }
+        return s.busyAction
+    }
+
     // MARK: - App 侧发布
 
     /// 每次拿到车况就写一份，顺带把控车凭据带上，小组件才能在后台直接发指令
@@ -150,6 +166,10 @@ struct WidgetCarState {
     var lastActionAt: Date = .distantPast
     var lastOK: Bool = false
 
+    // 组件里点按钮后：先亮「转圈」，跑完再熄
+    var busyAction: String = ""
+    var busyAt: Date = .distantPast
+
     init() {}
 
     init(dict: [String: Any]) {
@@ -174,6 +194,9 @@ struct WidgetCarState {
         lastAction = dict["lastAction"] as? String ?? ""
         lastActionAt = Date(timeIntervalSince1970: dict["lastActionAt"] as? Double ?? 0)
         lastOK = dict["lastOK"] as? Bool ?? false
+
+        busyAction = dict["busyAction"] as? String ?? ""
+        busyAt = Date(timeIntervalSince1970: dict["busyAt"] as? Double ?? 0)
     }
 
     var dict: [String: Any] {
@@ -196,6 +219,8 @@ struct WidgetCarState {
             "lastAction": lastAction,
             "lastActionAt": lastActionAt.timeIntervalSince1970,
             "lastOK": lastOK,
+            "busyAction": busyAction,
+            "busyAt": busyAt.timeIntervalSince1970,
         ]
         if let v = locked { d["locked"] = v }
         return d

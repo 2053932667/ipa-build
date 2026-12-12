@@ -102,7 +102,8 @@ enum Relay {
                         communityToken: String,
                         carId: String,
                         vin: String,
-                        phone: String) -> [String: Any] {
+                        phone: String,
+                        pin: String = "") -> [String: Any] {
         var d: [String: Any] = [
             "d": deviceId,
             "key": key,
@@ -120,6 +121,8 @@ enum Relay {
             "carId": carId,
             "vin": vin,
             "phone": phone,
+            // 涉车指令要控车码：存在服务端，组件点按钮时由服务端带上
+            "pin": pin,
         ]
         if let l = locked { d["locked"] = l }
         return d

@@ -503,7 +503,8 @@ final class AppState: ObservableObject {
                                  communityToken: creds.communityToken,
                                  carId: creds.carId,
                                  vin: creds.vin,
-                                 phone: creds.phone)
+                                 phone: creds.phone,
+                                 pin: PinVault.load() ?? "")
         Task { @MainActor in
             let ok = await Relay.push(body)
             self.relayLast = Date()
