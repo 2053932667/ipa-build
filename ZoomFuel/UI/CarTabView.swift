@@ -51,6 +51,7 @@ struct CarTabView: View {
         static let purpleDim = Color(hex: 0x6B53C8)
         static let green = Color(hex: 0x57D3A0)
         static let orange = Color(hex: 0xE9A24A)
+        static let yellow = Color(hex: 0xF2C14E)
         static let red = Color(hex: 0xE0566B)
     }
 
@@ -178,12 +179,15 @@ struct CarTabView: View {
                 Text("我的爱车")
                     .font(.system(size: 24 * scale, weight: .heavy))
                     .foregroundStyle(H.text)
-                HStack(spacing: 6) {
-                    Circle().fill(lockDotColor).frame(width: 7, height: 7)
+                HStack(alignment: .top, spacing: 6) {
+                    Circle().fill(homeStatusColor)
+                        .frame(width: 7, height: 7)
+                        .padding(.top, 3 * scale)
                     Text(lockSummary)
                         .font(.system(size: 11 * scale, weight: .medium))
-                        .foregroundStyle(H.sub)
-                        .lineLimit(1)
+                        .foregroundStyle(homeStatusColor)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
@@ -219,19 +223,37 @@ struct CarTabView: View {
         return locked ? H.green : H.orange
     }
 
-    private var lockSummary: String {
-        guard let v else { return "下拉同步车况" }
-        guard let locked = v.doorsLocked else { return "锁车状态未上报 · 下拉刷新" }
-        if locked && !v.windowOpen && !v.trunkOpen && v.doorOpen != true {
-            return "已锁车 · 门窗已关"
-        }
+    /// 首页顶部要让用户处理的问题：门窗、锁止、空调、座椅加热通风
+    private var homeIssues: [String] {
+        guard let v else { return [] }
         var issues: [String] = []
-        if !locked { issues.append("未锁车") }
+        if v.doorsLocked == false { issues.append("未锁车") }
         if v.doorOpen == true { issues.append("车门未关") }
         if v.windowOpen { issues.append("车窗未关") }
         if v.trunkOpen { issues.append("尾门未关") }
         if v.sunshadeOpen { issues.append("遮阳帘未关") }
-        return issues.isEmpty ? "已锁车" : issues.joined(separator: " · ")
+        if v.climateOn { issues.append("空调未关") }
+        if v.driverSeatHeat > 0 || v.passengerSeatHeat > 0 {
+            issues.append("座椅加热未关")
+        }
+        if v.driverSeatAir > 0 || v.passengerSeatAir > 0 {
+            issues.append("座椅通风未关")
+        }
+        return issues
+    }
+
+    private var homeStatusColor: Color {
+        if v == nil { return H.faint }
+        if homeIssues.isEmpty && v?.doorsLocked == nil { return H.faint }
+        return homeIssues.isEmpty ? H.green : H.yellow
+    }
+
+    private var lockSummary: String {
+        guard let v else { return "下拉同步车况" }
+        if v.doorsLocked == nil && homeIssues.isEmpty { return "锁车状态未上报 · 下拉刷新" }
+        return homeIssues.isEmpty
+            ? "已锁车 · 门窗已关 · 空调已关"
+            : homeIssues.joined(separator: " · ")
     }
 
     // MARK: - 续航 + 电量油量 + 车图
@@ -497,8 +519,12 @@ struct CarTabView: View {
                 }
             }
             HStack(spacing: 8 * scale) {
-                smallTile(title: "车窗", icon: "rectangle.split.3x1") { showAll = true }
-                smallTile(title: "尾门", icon: "car.rear") {
+                statusTile(title: "车窗", icon: "rectangle.split.3x1",
+                           value: (v?.windowOpen == true) ? "未关" : "已关",
+                           alert: v?.windowOpen == true) { showAll = true }
+                statusTile(title: "尾门", icon: "car.rear",
+                           value: (v?.trunkOpen == true) ? "未关" : "已关",
+                           alert: v?.trunkOpen == true) {
                     if ble.ready {
                         Task { await state.blePerform("openTrunk", label: "开尾门") }
                     } else {
@@ -756,6 +782,35 @@ struct CarTabView: View {
                     .fill(H.cardHi.opacity(0.55))
                     .overlay(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
                         .stroke(H.stroke, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 带状态的小卡（车窗 / 尾门），异常时数值变黄
+    private func statusTile(title: String, icon: String, value: String, alert: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3 * scale) {
+                HStack(spacing: 5 * scale) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12 * scale, weight: .medium))
+                        .foregroundStyle(alert ? H.yellow : H.sub)
+                    Text(title)
+                        .font(.system(size: 11.5 * scale, weight: .medium))
+                        .foregroundStyle(H.text)
+                }
+                Text(value)
+                    .font(.system(size: 9.5 * scale, weight: .semibold))
+                    .foregroundStyle(alert ? H.yellow : H.green.opacity(0.9))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44 * scale)
+            .background(
+                RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                    .fill(H.cardHi.opacity(0.55))
+                    .overlay(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                        .stroke(alert ? H.yellow.opacity(0.5) : H.stroke, lineWidth: 1))
             )
         }
         .buttonStyle(.plain)
