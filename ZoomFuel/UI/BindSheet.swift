@@ -67,6 +67,7 @@ struct BindSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.bg.ignoresSafeArea())
         .presentationDetents([.height(460)])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
     }
 }

@@ -1,26 +1,28 @@
 import SwiftUI
 
-/// 设计语言：近黑底 + 魂动红点缀，圆角卡片，克制留白。
+/// 设计语言：深紫渐变底 + 薰衣草紫点缀，圆角卡片，克制留白（与首页 Cockpit 皮肤统一）。
 /// 数值参考 APK 里的 Compose 主题（headline / body / caption 三档字重 + 22dp 卡圆角）。
 enum Theme {
     // 背景层次
-    static let bg = Color(hex: 0x0B0C0E)
-    static let bgSoft = Color(hex: 0x121317)
-    static let card = Color(hex: 0x17181D)
-    static let cardHi = Color(hex: 0x1F2026)
-    static let stroke = Color(hex: 0x2A2C33)
+    static let bg = Color(hex: 0x090812)
+    static let bgSoft = Color(hex: 0x131024)
+    static let bgDeep = Color(hex: 0x1C1430)
+    static let card = Color(hex: 0x1A1728)
+    static let cardHi = Color(hex: 0x241F38)
+    static let stroke = Color(hex: 0x2E2745)
 
     // 文字
-    static let text = Color(hex: 0xF2F3F5)
-    static let textSecondary = Color(hex: 0x9AA0AA)
-    static let textTertiary = Color(hex: 0x666C77)
+    static let text = Color(hex: 0xF5F3FB)
+    static let textSecondary = Color(hex: 0xA79FC0)
+    static let textTertiary = Color(hex: 0x6F6787)
 
     // 语义色
-    static let accent = Color(hex: 0xE1354A)      // 魂动红
-    static let energy = Color(hex: 0x3ECFA6)      // 电量/充电
-    static let fuel = Color(hex: 0xE8A33D)        // 油量
-    static let warn = Color(hex: 0xF2B33D)
-    static let danger = Color(hex: 0xE5484D)
+    static let accent = Color(hex: 0x7C5CFF)      // 薰衣草紫（填充按钮用）
+    static let accentSoft = Color(hex: 0x9B87FF)  // 图标/文字用
+    static let energy = Color(hex: 0x57D3A0)      // 电量/充电
+    static let fuel = Color(hex: 0xE9A24A)        // 油量
+    static let warn = Color(hex: 0xF2C14E)
+    static let danger = Color(hex: 0xE0566B)
 
     // 尺寸
     static let cardRadius: CGFloat = 22
@@ -38,7 +40,7 @@ enum Theme {
 extension View {
     func screenBackground() -> some View {
         self.background(
-            LinearGradient(colors: [Theme.bg, Theme.bgSoft],
+            LinearGradient(colors: [Theme.bg, Theme.bgSoft, Theme.bgDeep],
                            startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea()
         )

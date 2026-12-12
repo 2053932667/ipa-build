@@ -52,12 +52,16 @@ struct RootTabView: View {
                             .font(.system(size: 15, weight: .semibold))
                         Text(item.label).font(Theme.caption(10))
                     }
-                    .foregroundStyle(tab == item ? Theme.text : Theme.textTertiary)
+                    .foregroundStyle(tab == item ? Theme.accentSoft : Theme.textTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(tab == item ? Theme.cardHi : Color.clear)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(tab == item ? Theme.stroke : Color.clear, lineWidth: 1)
+                            )
                     )
                 }
                 .buttonStyle(.plain)

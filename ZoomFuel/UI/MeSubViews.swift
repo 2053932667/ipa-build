@@ -565,7 +565,7 @@ struct SettingsView: View {
     @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r50 · 1212 尾门字段修正 trunk"
+    static let buildTag = "r51 · 1212 全站紫色统一"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

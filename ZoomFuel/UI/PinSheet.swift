@@ -84,6 +84,7 @@ struct PinSheet: View {
         .frame(maxWidth: .infinity)
         .background(Theme.bg.ignoresSafeArea())
         .presentationDetents([.height(560)])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.hidden)
         .onChange(of: state.pinPrompt?.id) { _, _ in
             // 同一面板复用：换指令或重试时清空输入
