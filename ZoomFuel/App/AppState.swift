@@ -32,6 +32,8 @@ final class AppState: ObservableObject {
     @Published var lastSyncFailedAt: Date?
     /// 上次同步是因为没网失败：界面切成「离线 · 显示缓存车况」
     @Published var offline = false
+    /// 锁止状态不可信（离线太久 / 蓝牙刚连上还没同步过）：界面不猜「已锁」，动作默认给解锁
+    @Published var lockUncertain = false
     /// 最近一次车况同步的原始错误（domain + code + 走到的路径），设置页可查
     @Published var lastSyncDebug = ""
     @Published var syncing = false
@@ -69,6 +71,8 @@ final class AppState: ObservableObject {
     private let auth = AuthService()
     private let vehicleSvc = VehicleService()
     private let control = ControlService()
+    private var bleCancellable: AnyCancellable?
+    private var bleWasReady = false
 
     var scenes: [ZoomScene] { ZoomScene.presets + customScenes }
     /// 没登录也能看首页（车况靠已有 token 缓存）
@@ -80,6 +84,13 @@ final class AppState: ObservableObject {
         loadScenes()
         loadTrips()
         restoreSnapshot()
+        // 蓝牙连上/断开都会改变「车是不是已经自动落锁」的判断
+        bleCancellable = ble.$ready
+            .receive(on: RunLoop.main)
+            .sink { [weak self] ready in
+                guard let self else { return }
+                if ready { self.onBleReady() } else { self.onBleLost() }
+            }
         Task { await wire() }
     }
 
@@ -265,6 +276,7 @@ final class AppState: ObservableObject {
             lastSync = Date()
             lastSyncFailedAt = nil
             offline = false
+            lockUncertain = false
             // 成功一次就把上次的报错清掉，诊断卡不会一直挂着旧错误
             lastSyncDebug = ""
             recordTrip(with: snap)
@@ -285,6 +297,28 @@ final class AppState: ObservableObject {
                 show("车况同步失败：\(friendly(error))", ok: false)
             }
         }
+    }
+
+    // MARK: - 蓝牙连接对锁止判断的影响
+
+    /// 蓝牙一认证上，说明人已到车边：老缓存的车况（可能是一天前的「未锁」）不再可信
+    private func onBleReady() {
+        bleWasReady = true
+        let stale = lastSync.map { Date().timeIntervalSince($0) > 90 } ?? true
+        if offline || stale { lockUncertain = true }
+        // 顺手用可用网络校正一次（没网时是静默失败）
+        Task { await refreshVehicle(silent: true) }
+    }
+
+    /// 钥匙断开后车辆会自动落锁（实测）：界面先按已锁显示，别第二天还写着「未锁车」
+    private func onBleLost() {
+        guard bleWasReady else { return }
+        bleWasReady = false
+        guard var snap = vehicle else { return }
+        snap.doorsLocked = true
+        vehicle = snap
+        persistSnapshot(snap)
+        lockUncertain = false
     }
 
     /// 真正的离线：连不上网 / 找不到主机 / 连不上服务器

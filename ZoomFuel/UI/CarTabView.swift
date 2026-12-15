@@ -228,7 +228,7 @@ struct CarTabView: View {
     private var homeIssues: [String] {
         guard let v else { return [] }
         var issues: [String] = []
-        if v.doorsLocked == false { issues.append("未锁车") }
+        if v.doorsLocked == false && !state.lockUncertain { issues.append("未锁车") }
         if v.doorOpen == true { issues.append("车门未关") }
         if v.windowOpen { issues.append("车窗未关") }
         if v.trunkOpen { issues.append("尾门未关") }
@@ -251,6 +251,12 @@ struct CarTabView: View {
 
     private var lockSummary: String {
         guard let v else { return "下拉同步车况" }
+        if state.lockUncertain {
+            let other = homeIssues
+            return other.isEmpty
+                ? "锁止状态待确认 · 点按可解锁"
+                : other.joined(separator: " · ")
+        }
         if v.doorsLocked == nil && homeIssues.isEmpty { return "锁车状态未上报 · 下拉刷新" }
         return homeIssues.isEmpty
             ? "已锁车 · 门窗已关 · 空调已关"
@@ -499,23 +505,42 @@ struct CarTabView: View {
 
     // MARK: - 快捷控车
 
+    private var lockUnknown: Bool { state.lockUncertain }
+
     private var lockTitle: String {
+        if lockUnknown { return "车门" }
         guard let locked = v?.doorsLocked else { return "车门" }
         return locked ? "已锁" : "未锁"
     }
 
     private var lockIcon: String {
+        if lockUnknown { return "lock.open.fill" }
         guard let locked = v?.doorsLocked else { return "lock" }
         return locked ? "lock.fill" : "lock.open.fill"
     }
 
+    private var lockSubtitle: String {
+        if lockUnknown { return "状态未确认 · 点按解锁" }
+        return (v?.doorsLocked == true) ? "点击解锁" : "点击锁车"
+    }
+
     private func toggleLock() {
+        // 状态不可信时默认解锁：人已经走到车边，车多半是自动落锁状态
+        if lockUnknown { doUnlock(); return }
         let locked = v?.doorsLocked == true
+        locked ? doUnlock() : doLock()
+    }
+
+    private func doLock() { sendLock(true) }
+    private func doUnlock() { sendLock(false) }
+
+    /// - Parameter lock: true 锁车，false 解锁
+    private func sendLock(_ lock: Bool) {
         if ble.ready {
-            Task { await state.blePerform(locked ? "unlockCar" : "lockCar",
-                                          label: locked ? "解锁" : "锁车") }
+            Task { await state.blePerform(lock ? "lockCar" : "unlockCar",
+                                          label: lock ? "锁车" : "解锁") }
         } else {
-            Task { await state.perform(locked ? "UnLockDoor" : "LockDoor") }
+            Task { await state.perform(lock ? "LockDoor" : "UnLockDoor") }
         }
     }
 
@@ -538,12 +563,16 @@ struct CarTabView: View {
             }
             HStack(spacing: 8 * scale) {
                 wideTile(title: lockTitle,
-                         subtitle: (v?.doorsLocked == true) ? "点击解锁" : "点击锁车",
+                         subtitle: lockSubtitle,
                          icon: lockIcon,
                          tint: H.purple,
-                         dot: lockDotColor,
+                         dot: lockUnknown ? H.orange : lockDotColor,
                          busy: state.isRunning("LockDoor") || state.isRunning("UnLockDoor")) {
                     toggleLock()
+                }
+                .contextMenu {
+                    Button { doLock() } label: { Label("锁车", systemImage: "lock.fill") }
+                    Button { doUnlock() } label: { Label("解锁", systemImage: "lock.open.fill") }
                 }
                 wideTile(title: acOn ? "关闭空调" : "开启空调",
                          subtitle: acOn ? "运行中 · 点击关闭" : "已关闭 · 点击开启 \(Int(acTemp))°",
