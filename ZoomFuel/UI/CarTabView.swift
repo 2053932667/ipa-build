@@ -59,6 +59,7 @@ struct CarTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 headerBlock
+                if state.offline { offlineBar.padding(.horizontal, 16 * scale).padding(.top, 8 * scale) }
                 hero.padding(.top, 10 * scale)
                 mileageRow.padding(.top, 6 * scale)
                 channelBar.padding(.horizontal, 16 * scale).padding(.top, 10 * scale)
@@ -391,6 +392,41 @@ struct CarTabView: View {
 
     // MARK: - 同步信息
 
+    /// 没网时：明确写「看的是缓存 + 蓝牙仍可控车」
+    private var offlineBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 11 * scale, weight: .semibold))
+                .foregroundStyle(H.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("手机没网络 · 显示缓存车况")
+                    .font(.system(size: 10.5 * scale, weight: .semibold))
+                    .foregroundStyle(H.orange)
+                Text("最后同步 \(syncShort) · 蓝牙\(ble.ready ? "已连接，可正常控车" : "未连上，只能看缓存")")
+                    .font(.system(size: 9 * scale))
+                    .foregroundStyle(H.sub)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task { await state.refreshVehicle() }
+            } label: {
+                Text("重试")
+                    .font(.system(size: 10 * scale, weight: .semibold))
+                    .foregroundStyle(H.purple)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 11 * scale)
+        .padding(.vertical, 8 * scale)
+        .background(
+            RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                .fill(H.orange.opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                    .stroke(H.orange.opacity(0.35), lineWidth: 1))
+        )
+    }
+
     private var syncShort: String {
         guard let d = state.lastSync else { return "未同步" }
         return d.formatted(date: .omitted, time: .standard)
@@ -403,9 +439,9 @@ struct CarTabView: View {
                 .foregroundStyle(H.sub)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text("同步于 \(syncShort)")
+            Text(state.offline ? "离线 · 缓存于 \(syncShort)" : "同步于 \(syncShort)")
                 .font(.system(size: 10 * scale))
-                .foregroundStyle(H.faint)
+                .foregroundStyle(state.offline ? H.orange : H.faint)
         }
         .padding(.horizontal, 20 * scale)
     }
@@ -420,7 +456,7 @@ struct CarTabView: View {
     }
 
     private var channelStatus: String {
-        if ble.ready { return "蓝牙已连接 · 钥匙已认证" }
+        if ble.ready { return state.offline ? "蓝牙已连接 · 离线控车可用" : "蓝牙已连接 · 钥匙已认证" }
         switch ble.linkState {
         case .scanning: return "蓝牙 · 正在搜索车辆"
         case .connecting(let n): return "蓝牙 · 正在连接 \(n)"

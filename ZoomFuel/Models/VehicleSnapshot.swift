@@ -1,7 +1,7 @@
 import Foundation
 
 /// 车况快照。字段名全部来自实车返回，注释里标了口径与坑。
-struct VehicleSnapshot {
+struct VehicleSnapshot: Codable {
     var syncedAt: Date = .init()
 
     // 电量与续航

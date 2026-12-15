@@ -30,6 +30,8 @@ final class AppState: ObservableObject {
     @Published var vehicle: VehicleSnapshot?
     @Published var lastSync: Date?
     @Published var lastSyncFailedAt: Date?
+    /// 上次同步是因为没网失败：界面切成「离线 · 显示缓存车况」
+    @Published var offline = false
     /// 最近一次车况同步的原始错误（domain + code + 走到的路径），设置页可查
     @Published var lastSyncDebug = ""
     @Published var syncing = false
@@ -77,6 +79,7 @@ final class AppState: ObservableObject {
         bag.set(community: creds.communityToken, car: creds.carToken)
         loadScenes()
         loadTrips()
+        restoreSnapshot()
         Task { await wire() }
     }
 
@@ -212,7 +215,8 @@ final class AppState: ObservableObject {
     /// 正在进行的车况同步（不受下拉手势取消影响，避免 -999）
     private var inflightRefresh: Task<Void, Never>?
 
-    func refreshVehicle() async {
+    /// - Parameter silent: 定时/后台同步传 true，没网时不弹 toast（否则每 12s 弹一次）
+    func refreshVehicle(silent: Bool = false) async {
         // 关键：把真正的请求放进一个「不受调用方取消影响」的任务里。
         // 下拉刷新手势、切 Tab、App 进后台都会 cancel 调用方的 Task，
         // URLSession 随之抛 -999，界面就一直看到 "NSURLErrorDomain -999 cancelled"。
@@ -220,13 +224,13 @@ final class AppState: ObservableObject {
             await running.value
             return
         }
-        let job = Task { await self.performRefresh() }
+        let job = Task { await self.performRefresh(silent: silent) }
         inflightRefresh = job
         await job.value
         inflightRefresh = nil
     }
 
-    private func performRefresh() async {
+    private func performRefresh(silent: Bool = false) async {
         guard !creds.carId.isEmpty, !creds.carToken.isEmpty else { return }
         // 已经在同步：再来一次没意义，而且下拉手势会把上一个请求 cancel 掉（-999）
         guard !syncing else { return }
@@ -260,9 +264,11 @@ final class AppState: ObservableObject {
             vehicle = snap
             lastSync = Date()
             lastSyncFailedAt = nil
+            offline = false
             // 成功一次就把上次的报错清掉，诊断卡不会一直挂着旧错误
             lastSyncDebug = ""
             recordTrip(with: snap)
+            persistSnapshot(snap)
             pushWidget(snap)
         } catch {
             // 下拉刷新被系统取消（-999）：静默，不当失败，也不写诊断
@@ -271,9 +277,53 @@ final class AppState: ObservableObject {
             lastSyncDebug = "\(ns.domain) \(ns.code)｜\(error.localizedDescription)"
             // 同步失败时保留上一份车况，不要把首页清空
             lastSyncFailedAt = Date()
-            show("车况同步失败：\(friendly(error))", ok: false)
+            // 没网/断网：切到「离线 + 缓存车况」，静默同步不再弹提示
+            if Self.isOfflineError(error) {
+                offline = true
+                if !silent { show("没网了，显示 \(syncClock) 的车况，蓝牙仍可控车", ok: false) }
+            } else if !silent {
+                show("车况同步失败：\(friendly(error))", ok: false)
+            }
         }
     }
+
+    /// 真正的离线：连不上网 / 找不到主机 / 连不上服务器
+    static func isOfflineError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            return [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
+                    NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost,
+                    NSURLErrorDNSLookupFailed, NSURLErrorTimedOut].contains(ns.code)
+        }
+        return false
+    }
+
+    /// 上一次同步时间的 HH:mm:ss
+    var syncClock: String {
+        guard let lastSync else { return "—" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: lastSync)
+    }
+
+    // MARK: - 车况本地缓存（没网也能看到上次状态）
+
+    private static let snapshotKey = "zoom.lastSnapshotCache"
+
+    private func persistSnapshot(_ snap: VehicleSnapshot) {
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        UserDefaults.standard.set(data, forKey: Self.snapshotKey)
+    }
+
+    private func restoreSnapshot() {
+        guard let data = UserDefaults.standard.data(forKey: Self.snapshotKey),
+              let snap = try? JSONDecoder().decode(VehicleSnapshot.self, from: data) else { return }
+        vehicle = snap
+        if lastSync == nil { lastSync = snap.syncedAt }
+    }
+
+    /// 是否已有车况（缓存或刚拉到）
+    var hasSnapshot: Bool { vehicle != nil }
 
     /// 是否是「任务被取消」这一类错误（NSURLError -999 或 Swift 的 CancellationError）
     static func isCancellation(_ error: Error) -> Bool {
@@ -589,7 +639,7 @@ final class AppState: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard let self, !Task.isCancelled else { return }
-                await self.refreshVehicle()
+                await self.refreshVehicle(silent: true)
             }
         }
     }
@@ -623,6 +673,11 @@ final class AppState: ObservableObject {
         if blePreferred, ble.ready,
            let name = ControlCommand.all.first(where: { $0.cloud == cloud })?.ble {
             await blePerform(name, label: label(of: cloud))
+            return nil
+        }
+        // 没网又没连上蓝牙：云端一定失败，直接说明，省得等超时
+        if offline, !(blePreferred && ble.ready) {
+            show("手机没网，蓝牙也没连上车，这条指令发不出去", ok: false)
             return nil
         }
         // 防重复点击：上一条还没回来就再点，直接拦掉，不发给服务端
