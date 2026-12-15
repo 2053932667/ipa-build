@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 import WidgetKit
 
 /// 跨 actor 传 token 的小容器（ApiClient 在 actor 里，不能碰 @MainActor 的 State）
