@@ -136,8 +136,7 @@ struct ClimateView: View {
         guard let t = airTask else { return "未预约 · 可设定每日定时开空调" }
         let raw = t.str("timeHour") ?? t.str("startTime") ?? ""
         let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
-        let weeks = t.str("weeks") ?? ""
-        let day = weeks == "1,2,3,4,5,6,7" ? "每天" : (weeks == "1,2,3,4,5" ? "工作日" : "")
+        let day = WeekPlan.label(t.str("weeks"))
         let tTemp = Int((t.str("airTemperature") ?? t.str("temperature") ?? "").filter(\.isNumber))
         return "已预约 \(hm) \(day)" + (tTemp.map { " · \($0)°" } ?? "")
     }

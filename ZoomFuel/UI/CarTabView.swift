@@ -923,7 +923,7 @@ struct CarTabView: View {
         let time = parts.count >= 2 ? String(hm.prefix(5)) : "已设置"
         let temp = Int((t.str("airTemperature") ?? t.str("temperature") ?? "").filter(\.isNumber)) ?? 0
         let tempText = temp > 0 ? " · \(temp)°" : ""
-        return "预约 \(time)\(tempText)"
+        return "预约 \(time) · \(WeekPlan.label(t.str("weeks")))\(tempText)"
     }
     private var chargeTag: String {
         guard let v else { return "未同步" }

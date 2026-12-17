@@ -11,7 +11,8 @@ struct AirScheduleView: View {
     var reload: (() -> Void)?
 
     @State private var time = AirScheduleView.defaultTime
-    @State private var everyDay = true
+    @State private var weekMode: WeekMode = .everyDay
+    @State private var pickedDays: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
     @State private var temp = 26
     @State private var sending = false
     @State private var resultText = ""
@@ -19,6 +20,22 @@ struct AirScheduleView: View {
 
     private var taskId: String { task?.str("taskId") ?? task?.str("id") ?? "" }
     private var hasTask: Bool { !taskId.isEmpty }
+
+    enum WeekMode: String, CaseIterable, Identifiable {
+        case everyDay = "每天"
+        case workDays = "工作日"
+        case custom = "自选"
+        var id: String { rawValue }
+    }
+
+    /// 实际下发的 weeks
+    private var weeks: String {
+        switch weekMode {
+        case .everyDay: return WeekPlan.everyDay
+        case .workDays: return WeekPlan.workDays
+        case .custom: return WeekPlan.weeks(pickedDays)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -34,7 +51,46 @@ struct AirScheduleView: View {
                                 .font(Theme.body(14))
                                 .tint(Theme.accent)
 
-                            Toggle("每天重复", isOn: $everyDay).tint(Theme.accent)
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text("重复").font(Theme.body(14)).foregroundStyle(Theme.textSecondary)
+                                    Spacer()
+                                    Text(WeekPlan.label(weeks))
+                                        .font(Theme.caption(11))
+                                        .foregroundStyle(Theme.accentSoft)
+                                }
+
+                                Picker("重复", selection: $weekMode) {
+                                    ForEach(WeekMode.allCases) { m in
+                                        Text(m.rawValue).tag(m)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+
+                                if weekMode == .custom {
+                                    HStack(spacing: 6) {
+                                        ForEach(1...7, id: \.self) { d in
+                                            let on = pickedDays.contains(d)
+                                            Button {
+                                                if on { pickedDays.remove(d) } else { pickedDays.insert(d) }
+                                            } label: {
+                                                Text(WeekPlan.dayNames[d - 1])
+                                                    .font(Theme.caption(12))
+                                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                                    .background(on ? Theme.accent : Theme.cardHi)
+                                                    .foregroundStyle(on ? Color.white : Theme.textSecondary)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    if pickedDays.isEmpty {
+                                        Text("至少选一天，不选没法下发")
+                                            .font(Theme.caption(10))
+                                            .foregroundStyle(Theme.warn)
+                                    }
+                                }
+                            }
 
                             HStack {
                                 Text("目标温度").font(Theme.body(14)).foregroundStyle(Theme.textSecondary)
@@ -63,7 +119,7 @@ struct AirScheduleView: View {
 
                     SpinnerButton(title: "应用到车辆",
                                   busy: sending,
-                                  enabled: !state.controlBusy) {
+                                  enabled: !state.controlBusy && !weeks.isEmpty) {
                         Task { await apply() }
                     }
 
@@ -98,7 +154,19 @@ struct AirScheduleView: View {
         guard let t = task else { return }
         if let raw = t.str("timeHour") ?? t.str("startTime"),
            let d = Self.date(from: raw) { time = d }
-        if let w = t.str("weeks"), !w.isEmpty { everyDay = (w == "1,2,3,4,5,6,7") }
+        if let w = t.str("weeks") {
+            if w.isEmpty || w == WeekPlan.everyDay {
+                weekMode = .everyDay
+                pickedDays = [1, 2, 3, 4, 5, 6, 7]
+            } else if w == WeekPlan.workDays {
+                weekMode = .workDays
+                pickedDays = [1, 2, 3, 4, 5]
+            } else {
+                weekMode = .custom
+                let d = WeekPlan.days(from: w)
+                if !d.isEmpty { pickedDays = d }
+            }
+        }
         let rawTemp = t.str("airTemperature") ?? t.str("temperature") ?? t.str("temp")
         let n = Int((rawTemp ?? "").filter(\.isNumber)) ?? -1
         if (18...32).contains(n) { temp = n }
@@ -113,7 +181,7 @@ struct AirScheduleView: View {
             "airTemperature": "\(temp)",
             "airTempSupplement": "0",
             "timeHour": Self.hm(time),
-            "weeks": everyDay ? "1,2,3,4,5,6,7" : "1,2,3,4,5",
+            "weeks": weeks,
         ]
     }
 
@@ -195,8 +263,7 @@ struct AirScheduleView: View {
         guard let t else { return "—" }
         let start = t.str("timeHour") ?? t.str("startTime") ?? "—"
         let hm = String((start.split(separator: " ").last.map(String.init) ?? start).prefix(5))
-        let weeks = t.str("weeks") ?? ""
-        let day = weeks == "1,2,3,4,5,6,7" ? "每天" : (weeks == "1,2,3,4,5" ? "工作日" : "每周\(weeks)")
+        let day = WeekPlan.label(t.str("weeks"))
         let rawTemp = t.str("airTemperature") ?? t.str("temperature") ?? ""
         let temp = Int(rawTemp.filter(\.isNumber)) ?? 0
         return "\(hm) · \(day)" + (temp > 0 ? " · \(temp)°" : "")

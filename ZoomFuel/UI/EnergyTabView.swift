@@ -52,10 +52,20 @@ struct EnergyTabView: View {
                             showsChevron: !heatTasks.isEmpty)
                 Divider().overlay(Theme.stroke).padding(.leading, 44)
                 ZoomListRow(icon: "wind", title: "预约空调",
-                            subtitle: taskText(airTasks, empty: "未预约"),
+                            subtitle: airTaskText,
                             showsChevron: !airTasks.isEmpty)
             }
         }
+    }
+
+    private var airTaskText: String {
+        guard let t = airTasks.first else { return "未预约" }
+        let raw = t.str("timeHour") ?? ""
+        let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
+        let days = WeekPlan.label(t.str("weeks"))
+        let temp = Int((t.str("airTemperature") ?? t.str("temperature") ?? "").filter(\.isNumber)) ?? 0
+        return hm.isEmpty ? "\(days)" + (temp > 0 ? " · \(temp)°" : "")
+                          : "\(hm) · \(days)" + (temp > 0 ? " · \(temp)°" : "")
     }
 
     private func taskText(_ rows: [JSONObject], empty: String) -> String {
