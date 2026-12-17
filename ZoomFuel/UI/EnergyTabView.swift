@@ -72,7 +72,7 @@ struct EnergyTabView: View {
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
         heatTasks = await state.taskList("battery-heating")
-        airTasks = await state.taskList("cyc-open-air")
+        airTasks = await state.taskList("air")
     }
 
     private var header: some View {

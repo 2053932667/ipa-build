@@ -1067,9 +1067,14 @@ final class AppState: ObservableObject {
         return (try? await vehicleSvc.manuals(token: creds.carToken, carId: creds.carId)) ?? []
     }
 
-    /// kind: charge / battery-heating / cyc-open-air
+    /// kind: charge / battery-heating / air
     func taskList(_ kind: String) async -> [JSONObject] {
         guard creds.hasCar else { return [] }
-        return (try? await vehicleSvc.tasks(kind: kind, token: creds.carToken, carId: creds.carId)) ?? []
+        let rows = (try? await vehicleSvc.tasks(kind: kind, token: creds.carToken, carId: creds.carId)) ?? []
+        // 服务端会把已取消的预约也留在列表里（active=false），别让它继续显示成「已预约」
+        return rows.filter { t in
+            guard let a = t.str("active")?.lowercased() else { return true }
+            return !(a == "false" || a == "0" || a == "disable")
+        }
     }
 }

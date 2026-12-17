@@ -92,8 +92,10 @@ struct VehicleService {
     }
 
     /// 三类预约任务。服务端无任务时返回 code=1「没有匹配项」，这里当空数组。
+    /// 空调预约的路径是 air-tasks（APK 里 fetchTasks 写死 /app-third/api/control/air-tasks），不是 cyc-open-air-tasks。
     func tasks(kind: String, token: String, carId: String) async throws -> [JSONObject] {
-        let resp = try await api.get("/app-third/api/control/\(kind)-tasks",
+        let path = kind == "cyc-open-air" || kind == "open-air" ? "air" : kind
+        let resp = try await api.get("/app-third/api/control/\(path)-tasks",
                                      query: ["token": token, "carId": carId])
         if codeString(resp) == "1" { return [] }
         if let arr = resp["data"] as? [JSONObject] { return arr }

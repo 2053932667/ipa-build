@@ -911,7 +911,7 @@ struct CarTabView: View {
 
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
-        airTasks = await state.taskList("cyc-open-air")
+        airTasks = await state.taskList("air")
     }
 
     /// 预约空调摘要：有预约显示「预约 07:30 · 26°」，没有显示「未预约」
@@ -921,7 +921,7 @@ struct CarTabView: View {
         let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
         let parts = hm.split(separator: ":")
         let time = parts.count >= 2 ? String(hm.prefix(5)) : "已设置"
-        let temp = t.str("temperature").flatMap(Int.init) ?? 0
+        let temp = Int((t.str("airTemperature") ?? t.str("temperature") ?? "").filter(\.isNumber)) ?? 0
         let tempText = temp > 0 ? " · \(temp)°" : ""
         return "预约 \(time)\(tempText)"
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 预约空调（ReserveCycleOpenAir）。字段口径参照预约充电（APK 的预约任务都是同一套：
-/// active / timeHour / weeks / startTime / taskId），温度用 temperature。
-/// 若服务端回参数错误，把回执发我，我按 APK 的 reserveOpenAirArgs 再对。
+/// 预约空调（ReserveCycleOpenAir）。参数口径照 APK BatteryScheduleKt.reserveAirArgs：
+/// taskId / airTemperature / airTempSupplement="0" / timeHour / weeks，
+/// 取消预约（CancelReserveCycleOpenAir）发的是同一套字段，仅 cmd 不同。
 struct AirScheduleView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -73,7 +73,7 @@ struct AirScheduleView: View {
                             .disabled(sending || state.controlBusy)
                     }
 
-                    Text("下发后会再读一次 /control/cyc-open-air-tasks 确认是否真的建了预约。")
+                    Text("下发后会再读一次 /control/air-tasks 确认是否真的建了预约。")
                         .font(Theme.caption(10)).foregroundStyle(Theme.textTertiary)
 
                     Spacer(minLength: 30)
@@ -99,33 +99,44 @@ struct AirScheduleView: View {
         if let raw = t.str("timeHour") ?? t.str("startTime"),
            let d = Self.date(from: raw) { time = d }
         if let w = t.str("weeks"), !w.isEmpty { everyDay = (w == "1,2,3,4,5,6,7") }
-        if let raw = t.str("temperature") ?? t.str("temp"), let n = Int(raw), (18...32).contains(n) {
-            temp = n
-        }
+        let rawTemp = t.str("airTemperature") ?? t.str("temperature") ?? t.str("temp")
+        let n = Int((rawTemp ?? "").filter(\.isNumber)) ?? -1
+        if (18...32).contains(n) { temp = n }
+    }
+
+    /// 参数严格照 APK BatteryScheduleKt.reserveAirArgs：
+    /// 只有 taskId / airTemperature / airTempSupplement="0" / timeHour / weeks，
+    /// 没有 active、没有 startTime、温度键名是 airTemperature（18~32 的整数串）。
+    private var args: [String: Any] {
+        [
+            "taskId": taskId,
+            "airTemperature": "\(temp)",
+            "airTempSupplement": "0",
+            "timeHour": Self.hm(time),
+            "weeks": everyDay ? "1,2,3,4,5,6,7" : "1,2,3,4,5",
+        ]
     }
 
     private func apply() async {
         sending = true; defer { sending = false }
-        let hm = Self.hm(time)
-        var json: [String: Any] = [
-            "active": true,
-            "timeHour": hm,
-            "weeks": everyDay ? "1,2,3,4,5,6,7" : "1,2,3,4,5",
-            "startTime": Self.wallClock(time),
-            "temperature": temp,
-        ]
-        json["taskId"] = taskId   // 空串也照发
+        let json = args
 
         let sent = await state.perform("ReserveCycleOpenAir", jsonParams: json)
         guard let sent, sent.ok else {
             resultText = "下发失败：code=\(sent?.code ?? "-") \(sent?.message ?? "")"
             return
         }
-        let tasks = await state.taskList("cyc-open-air")
+        // 任务接口是异步落库，多查两次再判
+        var tasks: [JSONObject] = []
+        for delay in [0.6, 1.6] as [Double] {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            tasks = await state.taskList("air")
+            if !tasks.isEmpty { break }
+        }
         if tasks.isEmpty {
             resultText = """
-            服务端回了成功（task=\(sent.taskId ?? "-")），但预约列表仍为空 → 参数可能没被接受。
-            timeHour=\(hm) startTime=\(Self.wallClock(time)) weeks=\(json["weeks"] ?? "") temperature=\(temp) taskId=\(taskId.isEmpty ? "空" : taskId)
+            服务端回了成功（task=\(sent.taskId ?? "-")），但 air-tasks 仍为空。
+            timeHour=\(json["timeHour"] ?? "") weeks=\(json["weeks"] ?? "") airTemperature=\(temp) taskId=\(taskId.isEmpty ? "空" : taskId)
             """
             state.show("已下发，但没查到预约任务", ok: false)
         } else {
@@ -138,15 +149,7 @@ struct AirScheduleView: View {
 
     private func cancel() async {
         sending = true; defer { sending = false }
-        let hm = Self.hm(time)
-        var json: [String: Any] = [
-            "active": false,
-            "timeHour": hm,
-            "weeks": everyDay ? "1,2,3,4,5,6,7" : "1,2,3,4,5",
-            "startTime": Self.wallClock(time),
-            "temperature": temp,
-        ]
-        if !taskId.isEmpty { json["taskId"] = taskId }
+        let json = args
 
         let r = await state.perform("CancelReserveCycleOpenAir", jsonParams: json)
         if r?.ok == true {
@@ -194,6 +197,8 @@ struct AirScheduleView: View {
         let hm = String((start.split(separator: " ").last.map(String.init) ?? start).prefix(5))
         let weeks = t.str("weeks") ?? ""
         let day = weeks == "1,2,3,4,5,6,7" ? "每天" : (weeks == "1,2,3,4,5" ? "工作日" : "每周\(weeks)")
-        return "\(hm) · \(day)"
+        let rawTemp = t.str("airTemperature") ?? t.str("temperature") ?? ""
+        let temp = Int(rawTemp.filter(\.isNumber)) ?? 0
+        return "\(hm) · \(day)" + (temp > 0 ? " · \(temp)°" : "")
     }
 }

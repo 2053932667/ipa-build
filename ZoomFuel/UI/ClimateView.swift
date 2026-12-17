@@ -37,10 +37,10 @@ struct ClimateView: View {
                 }
             }
         }
-        .task { airTask = await state.taskList("cyc-open-air").first }
+        .task { airTask = await state.taskList("air").first }
         .sheet(isPresented: $showAirSchedule) {
             AirScheduleView(task: airTask, reload: {
-                Task { airTask = await state.taskList("cyc-open-air").first }
+                Task { airTask = await state.taskList("air").first }
             })
             .environmentObject(state)
         }
@@ -138,7 +138,7 @@ struct ClimateView: View {
         let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
         let weeks = t.str("weeks") ?? ""
         let day = weeks == "1,2,3,4,5,6,7" ? "每天" : (weeks == "1,2,3,4,5" ? "工作日" : "")
-        let tTemp = t.str("temperature").flatMap(Int.init)
+        let tTemp = Int((t.str("airTemperature") ?? t.str("temperature") ?? "").filter(\.isNumber))
         return "已预约 \(hm) \(day)" + (tTemp.map { " · \($0)°" } ?? "")
     }
 
