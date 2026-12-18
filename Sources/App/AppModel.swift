@@ -223,9 +223,10 @@ final class AppModel: ObservableObject {
                 log.append("设备标识：\(name)")
             }
         } catch {
-            let message = redaction.clean(error.localizedDescription)
-            pairing = "配对失败：\(message)"
-            log.append(message, isError: true)
+            let raw = redaction.clean(error.localizedDescription)
+            let hint = PairingDiagnostics.describe(error)
+            pairing = "配对失败：\(hint)"
+            log.append("配对失败：\(raw)", isError: true)
         }
     }
 

@@ -234,3 +234,42 @@ final class PairingCipher {
         return plain
     }
 }
+
+// MARK: - 配对报错翻译
+
+enum PairingDiagnostics {
+    /// 把底层错误翻译成能直接照做的排查提示
+    static func describe(_ error: Error) -> String {
+        let raw = error.localizedDescription
+        let lower = raw.lowercased()
+
+        if lower.contains("reset") || lower.contains("broken pipe") || lower.contains("epipe") {
+            return "设备主动断开了连接（\(raw)）。八成是配对码或配对端口已经过期：请在设备上退出再用「使用配对码配对设备」重新打开一次，用**新显示的端口和 6 位码**再试；如果设备上根本没弹确认框，也说明这次配对会话已经失效。"
+        }
+        if lower.contains("tls 告警") {
+            let desc = alertDescription(in: raw)
+            return "TLS 握手被设备拒绝：\(raw)\(desc)。\n- desc=51/decrypt_error：密钥不一致，通常是配对码不对；\n- desc=40/handshake_failure：设备不接受本次握手参数；\n- desc=42/bad_certificate：设备不接受本机证书。"
+        }
+        if lower.contains("timed out") || raw.contains("超时") || lower.contains("timeout") {
+            return "等待设备响应超时：确认 iPad 与手机在同一 Wi-Fi（关掉 VPN/代理），端口填的是「配对端口」不是连接端口，并注意设备上的配对确认弹窗。"
+        }
+        if lower.contains("no route to host") || lower.contains("connection refused") || lower.contains("无法解析地址") {
+            return "连不上这个地址/端口（\(raw)）：确认 IP 没变、配对端口是设备当前显示的那个，且设备没锁屏休眠。"
+        }
+        return raw
+    }
+
+    private static func alertDescription(in text: String) -> String {
+        guard let range = text.range(of: "desc=") else { return "" }
+        let number = text[range.upperBound...].prefix { $0.isNumber }
+        switch number {
+        case "40": return "（handshake_failure）"
+        case "42": return "（bad_certificate）"
+        case "47": return "（illegal_parameter）"
+        case "51": return "（decrypt_error）"
+        case "70": return "（protocol_version）"
+        case "120": return "（no_application_protocol）"
+        default: return ""
+        }
+    }
+}
