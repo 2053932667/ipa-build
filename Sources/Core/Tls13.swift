@@ -5,7 +5,7 @@ import Foundation
 /// ADB 无线调试（Android 11+）强制 TLS 1.3 + 客户端证书。
 /// 系统框架不暴露 export_keying_material，所以这里自带一个最小可用的 TLS 1.3 客户端：
 /// 只支持 TLS_AES_128_GCM_SHA256 + x25519 + RSA 客户端证书，够与 adbd 互通。
-final class Tls13Client {
+final class Tls13Client: AdbChannel {
     private let channel: AdbChannel
     private let certificate: Data?
     private let signer: RsaRawSigner?
@@ -34,6 +34,11 @@ final class Tls13Client {
         self.channel = channel
         self.certificate = certificate
         self.signer = signer
+    }
+
+    /// 关掉整条 TLS 连接（含底层 socket）
+    func close() {
+        channel.close()
     }
 
     /// 把读超时透传给底层 socket（服务端可能迟迟不响应）
@@ -445,6 +450,6 @@ final class TlsChannel: AdbChannel {
 
     func read(max: Int) throws -> Data { try tls.read(max: max) }
     func write(_ data: Data) throws { try tls.write(data) }
-    func close() {}
+    func close() { tls.close() }
     func setReadTimeout(_ seconds: TimeInterval) { tls.setReadTimeout(seconds) }
 }

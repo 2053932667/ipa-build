@@ -140,9 +140,9 @@ final class AppModel: ObservableObject {
     private func openChannel(host: String, port: UInt16, key: AdbKey, useTls: Bool,
                              probeSeconds: TimeInterval) async throws
         -> (connection: AdbConnection, banner: AdbConnection.Banner) {
+        let credentials = try await Blocking.run { try? AdbTlsCredentials.load(for: key) }
         let channel = try await Blocking.run { () -> AdbChannel in
-            if useTls {
-                let credentials = try AdbTlsCredentials.load(for: key)
+            if useTls, let credentials {
                 return try TlsChannel(host: host, port: port,
                                       certificate: credentials.certificate,
                                       signer: credentials.signer,
@@ -155,9 +155,15 @@ final class AppModel: ObservableObject {
         let connection = AdbConnection(channel: channel)
         do {
             let banner = try await Blocking.run {
-                try connection.handshake(authenticator: RsaAuthenticator(key: key))
+                // 明文连接也可能被设备要求就地升级 TLS（无线调试的 STLS 流程）
+                try connection.handshake(authenticator: RsaAuthenticator(key: key),
+                                         certificate: credentials?.certificate,
+                                         signer: credentials?.signer)
             }
             channel.setReadTimeout(0)
+            if connection.didUpgradeTls {
+                log.append("设备要求 TLS，已在同一连接上升级")
+            }
             return (connection, banner)
         } catch {
             connection.shutdown()
@@ -223,8 +229,8 @@ final class AppModel: ObservableObject {
                 defer { client.close() }
                 return try client.run()
             }
-            // 走过配对就说明是「无线调试」通道，连接也要走 TLS
-            settings.useTls = true
+            // 无线调试的连接端口会在 CNXN 后要求就地升级 TLS（STLS），
+            // 不需要用户手动拨开关，这里只给个提示
             pairing = "配对成功：设备已信任本机密钥"
             log.append("配对成功（对端类型 \(outcome.peerType)，公钥 \(outcome.publicKeySize) 字节）")
             if let name = outcome.peerName, !name.isEmpty {

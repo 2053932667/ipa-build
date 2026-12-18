@@ -32,7 +32,7 @@ final class AdbConnection {
         }
     }
 
-    private let channel: AdbChannel
+    private var channel: AdbChannel
     private let readQueue = DispatchQueue(label: "wadb.connection.read")
     private let stateLock = NSLock()
     private let writeLock = NSLock()
@@ -44,6 +44,9 @@ final class AdbConnection {
     private var closed = false
 
     private(set) var banner: Banner?
+    /// 握手过程中是否发生过 STLS 升级（供界面提示）
+    private(set) var didUpgradeTls = false
+    private var upgradedToTls = false
 
     init(channel: AdbChannel) {
         self.channel = channel
@@ -58,7 +61,9 @@ final class AdbConnection {
 
     // MARK: 握手
 
-    func handshake(authenticator: AdbAuthenticator?) throws -> Banner {
+    func handshake(authenticator: AdbAuthenticator?,
+                   certificate: Data? = nil,
+                   signer: RsaRawSigner? = nil) throws -> Banner {
         try send(AdbMessage(.cnxn, AdbProtocol.version, AdbProtocol.maxPayload,
                             payload: Data(AdbProtocol.hostBanner.utf8)))
 
@@ -80,7 +85,21 @@ final class AdbConnection {
                 try send(reply)
 
             case .stls:
-                throw AdbError.protocolViolation("设备要求 TLS 升级，请改用无线调试配对端口")
+                // Android 11+ 无线调试：明文 CNXN → 设备回 A_STLS → 在同一条连接上升级 TLS
+                guard let certificate, let signer else {
+                    throw AdbError.protocolViolation("设备要求 TLS 升级，但本机没有可用证书")
+                }
+                guard !upgradedToTls else {
+                    throw AdbError.protocolViolation("设备重复要求 TLS 升级")
+                }
+                let tls = Tls13Client(channel: channel, certificate: certificate, signer: signer)
+                try tls.handshake()
+                channel = tls
+                upgradedToTls = true
+                didUpgradeTls = true
+                // 升级后必须重新发一次 CNXN，设备才会回自己的 banner
+                try send(AdbMessage(.cnxn, AdbProtocol.version, AdbProtocol.maxPayload,
+                                    payload: Data(AdbProtocol.hostBanner.utf8)))
 
             default:
                 throw AdbError.protocolViolation("握手阶段收到未知报文")
