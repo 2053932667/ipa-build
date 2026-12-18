@@ -186,6 +186,11 @@ final class AppModel: ObservableObject {
             pairing = "请填写配对端口（无线调试页面里的「配对端口」）"
             return
         }
+        if let connectPort = UInt16(settings.port.trimmingCharacters(in: .whitespaces)),
+           connectPort == pairPort {
+            pairing = "配对端口和连接端口填成同一个了。配对端口在设备「使用配对码配对设备」弹窗里显示，和无线调试主页的「IP 地址和端口」不是同一个端口，请分别填写。"
+            return
+        }
         let code = pairCode.trimmingCharacters(in: .whitespaces)
         guard code.count == 6, code.allSatisfy({ $0.isNumber }) else {
             pairing = "配对码是设备上显示的 6 位数字"
@@ -210,7 +215,10 @@ final class AppModel: ObservableObject {
                                               signer: credentials.signer)
                 Task { @MainActor in self.activePairing = client }
                 client.onPhase = { phase in
-                    Task { @MainActor in self.pairing = phase }
+                    Task { @MainActor in
+                        self.pairing = phase
+                        self.log.append("配对·\(phase)")
+                    }
                 }
                 defer { client.close() }
                 return try client.run()

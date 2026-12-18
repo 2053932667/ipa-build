@@ -103,6 +103,9 @@ struct ConnectView: View {
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: 140)
                     }
+                    Text("配对端口在设备「使用配对码配对设备」弹窗里，和主页「IP 地址和端口」不是同一个。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     HStack {
                         Text("配对码")
                         Spacer()
