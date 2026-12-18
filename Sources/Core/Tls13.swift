@@ -331,7 +331,12 @@ final class Tls13Client: AdbChannel {
 
     // MARK: 应用数据
 
-    func write(_ data: Data, chunkSize: Int = 16000) throws {
+    /// 满足 AdbChannel 的单参数写（带默认值的版本不能当协议实现）
+    func write(_ data: Data) throws {
+        try write(data, chunkSize: 16000)
+    }
+
+    func write(_ data: Data, chunkSize: Int) throws {
         var offset = 0
         let bytes = [UInt8](data)
         while offset < bytes.count {
