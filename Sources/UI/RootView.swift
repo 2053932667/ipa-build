@@ -84,6 +84,7 @@ struct ConnectView: View {
                         }
                     } else {
                         Button {
+                            Keyboard.dismiss()
                             Task { await model.connect() }
                         } label: {
                             Label("连接设备", systemImage: "bolt.horizontal")
@@ -112,6 +113,7 @@ struct ConnectView: View {
                             .frame(maxWidth: 140)
                     }
                     Button {
+                        Keyboard.dismiss()
                         Task { await model.pair() }
                     } label: {
                         Label("开始配对", systemImage: "link.badge.plus")
@@ -185,6 +187,13 @@ struct ConnectView: View {
                         Text(AppInfo.versionText)
                             .foregroundStyle(.secondary)
                     }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { Keyboard.dismiss() }
                 }
             }
             .navigationTitle("无线 ADB 管理器")
@@ -298,6 +307,13 @@ struct InstallView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { Keyboard.dismiss() }
+                }
+            }
             .navigationTitle("安装")
             .fileImporter(isPresented: $showPicker,
                           allowedContentTypes: [apkType, .data],
@@ -360,6 +376,7 @@ struct CommandView: View {
                         .textSelection(.enabled)
                 }
                 .background(Color(.secondarySystemBackground))
+                .scrollDismissesKeyboard(.immediately)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
@@ -387,6 +404,13 @@ struct CommandView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { Keyboard.dismiss() }
+                }
             }
             .navigationTitle("ADB 命令")
         }
@@ -420,6 +444,7 @@ struct TerminalView: View {
                             .id("bottom")
                     }
                     .background(Color.black)
+                    .scrollDismissesKeyboard(.immediately)
                     .onChange(of: model.terminalText) { _ in
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
@@ -436,6 +461,13 @@ struct TerminalView: View {
                 }
                 .padding(10)
                 .background(Color(.secondarySystemBackground))
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { Keyboard.dismiss() }
+                }
             }
             .navigationTitle("终端")
             .navigationBarTitleDisplayMode(.inline)
@@ -495,6 +527,13 @@ struct SettingsView: View {
                     Text("对标 Android 版「无线 ADB 管理器」1.3.0-test 的 iOS 实现：ADB 协议栈、shell v2、sync 推送、安装流水线与车机安装限制。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { Keyboard.dismiss() }
                 }
             }
             .navigationTitle("设置")

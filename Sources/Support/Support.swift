@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Combine
 import Security
 
@@ -156,4 +157,14 @@ enum SettingsStore {
 
 extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+// MARK: - 键盘
+
+enum Keyboard {
+    /// 收起当前第一响应者（TextField/TextEditor）
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+    }
 }
