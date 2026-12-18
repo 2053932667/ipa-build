@@ -73,23 +73,35 @@ final class AppModel: ObservableObject {
 
         do {
             let key = try await Blocking.run { try AdbKeyStore.loadOrCreate() }
-            let tlsMode = settings.useTls
-            let channel = try await Blocking.run { () -> AdbChannel in
-                if tlsMode {
-                    let credentials = try AdbTlsCredentials.load(for: key)
-                    return try TlsChannel(host: host, port: port,
-                                          certificate: credentials.certificate,
-                                          signer: credentials.signer, timeout: 12)
+
+            // 无线调试端口必须走 TLS，老式 adb tcpip 5555 是明文：
+            // 先按用户选择试，失败再自动换另一种（端口猜错时不用手动拨开关）
+            let modes = settings.useTls ? [true, false] : [false, true]
+            var opened: (connection: AdbConnection, banner: AdbConnection.Banner)?
+            var lastError: Error?
+            for (index, mode) in modes.enumerated() {
+                let isLast = index == modes.count - 1
+                do {
+                    let result = try await openChannel(host: host, port: port, key: key,
+                                                       useTls: mode,
+                                                       probeSeconds: isLast ? 90 : 30)
+                    opened = result
+                    if settings.useTls != mode {
+                        settings.useTls = mode
+                        log.append("已切换为\(mode ? "TLS" : "明文")通道")
+                    }
+                    break
+                } catch {
+                    lastError = error
+                    if !isLast {
+                        let reason = redaction.clean(error.localizedDescription)
+                        log.append("\(mode ? "TLS" : "明文")通道失败（\(reason)），改用另一种通道重试…", isError: true)
+                    }
                 }
-                return try SocketChannel(host: host, port: port)
             }
-            // 等待用户在设备上点「允许」的时间
-            channel.setReadTimeout(90)
-            let connection = AdbConnection(channel: channel)
-            let banner = try await Blocking.run {
-                try connection.handshake(authenticator: RsaAuthenticator(key: key))
+            guard let (connection, banner) = opened else {
+                throw lastError ?? AdbError.timeout
             }
-            channel.setReadTimeout(0)
 
             let password = shellPassword.isEmpty ? nil : shellPassword
             let shell = RemoteShell(connection: connection, redaction: redaction)
@@ -120,6 +132,35 @@ final class AppModel: ObservableObject {
             let message = redaction.clean(error.localizedDescription)
             state = .failed(message)
             log.append(message, isError: true)
+        }
+    }
+
+    /// 建立一条通道（可选 TLS）并完成 ADB 握手，供 TLS/明文两种模式复用
+    private func openChannel(host: String, port: UInt16, key: AdbKey, useTls: Bool,
+                             probeSeconds: TimeInterval) async throws
+        -> (connection: AdbConnection, banner: AdbConnection.Banner) {
+        let channel = try await Blocking.run { () -> AdbChannel in
+            if useTls {
+                let credentials = try AdbTlsCredentials.load(for: key)
+                return try TlsChannel(host: host, port: port,
+                                      certificate: credentials.certificate,
+                                      signer: credentials.signer,
+                                      timeout: min(probeSeconds, 12))
+            }
+            return try SocketChannel(host: host, port: port, timeout: min(probeSeconds, 12))
+        }
+        // 最后一种模式给足时间等用户在设备上点「允许」
+        channel.setReadTimeout(probeSeconds)
+        let connection = AdbConnection(channel: channel)
+        do {
+            let banner = try await Blocking.run {
+                try connection.handshake(authenticator: RsaAuthenticator(key: key))
+            }
+            channel.setReadTimeout(0)
+            return (connection, banner)
+        } catch {
+            connection.shutdown()
+            throw error
         }
     }
 
