@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
     private var shellSession: ShellSession?
     private var terminalSession: ShellSession?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var activePairing: AdbPairingClient?
 
     var isConnected: Bool {
         if case .connected = state { return true }
@@ -166,6 +167,13 @@ final class AppModel: ObservableObject {
 
     // MARK: 配对码配对
 
+    /// 用户中断配对：关 socket，阻塞的读会立刻抛错
+    func cancelPair() {
+        activePairing?.cancel()
+        pairing = "已取消配对"
+        log.append("已取消配对")
+    }
+
     /// AOSP 配对流程：TLS 1.3 + SPAKE2，成功后设备会把本机公钥写进 adb_keys
     func pair() async {
         guard !isBusy else { return }
@@ -187,7 +195,10 @@ final class AppModel: ObservableObject {
         isBusy = true
         pairing = "正在配对…（设备上出现弹窗时点允许）"
         log.append("配对 \(host):\(pairPort) …")
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            activePairing = nil
+        }
 
         do {
             let outcome = try await Blocking.run { () -> AdbPairingClient.Outcome in
@@ -197,6 +208,10 @@ final class AppModel: ObservableObject {
                                               publicKeyBlob: key.blob,
                                               certificate: credentials.certificate,
                                               signer: credentials.signer)
+                Task { @MainActor in self.activePairing = client }
+                client.onPhase = { phase in
+                    Task { @MainActor in self.pairing = phase }
+                }
                 defer { client.close() }
                 return try client.run()
             }

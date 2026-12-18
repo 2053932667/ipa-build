@@ -30,6 +30,9 @@ final class AdbPairingClient {
     private let signer: RsaRawSigner
     private let publicKeyBlob: Data
 
+    /// 阶段回调：给界面显示「卡在哪一步」
+    var onPhase: ((String) -> Void)?
+
     private var channel: AdbChannel?
     private var tls: Tls13Client?
 
@@ -52,13 +55,16 @@ final class AdbPairingClient {
     }
 
     private func perform() throws -> Outcome {
-        let socket = try SocketChannel(host: host, port: port, timeout: 15)
-        socket.setReadTimeout(120)
+        let socket = try SocketChannel(host: host, port: port, timeout: 10)
         channel = socket
+        // 分阶段超时：卡住时能尽快给出原因，而不是一直等
+        onPhase?("已连上配对端口，TLS 握手中…")
+        socket.setReadTimeout(20)
         let tls = Tls13Client(channel: socket, certificate: certificate, signer: signer)
         self.tls = tls
         try tls.handshake()
-        socket.setReadTimeout(120)
+        onPhase?("TLS 完成，交换 SPAKE2…")
+        socket.setReadTimeout(25)
 
         // 密码 = 配对码 + TLS 导出的 64 字节密钥材料
         var password = Array(code.utf8)
@@ -93,14 +99,18 @@ final class AdbPairingClient {
         let copyLength = min(blob.count, AdbPairingClient.peerInfoDataSize)
         peerInfo.replaceSubrange(4..<(4 + copyLength), with: blob[0..<copyLength])
 
+        onPhase?("SPAKE2 通过，正在发送本机公钥…")
+        if let socket = channel as? SocketChannel { socket.setReadTimeout(45) }
         let sealed = cipher.encrypt(peerInfo)
         try writePacket(type: .peerInfo, payload: sealed)
+        onPhase?("已发送公钥，等待设备确认…")
 
         let (_, peerPayload) = try readPacket(expected: .peerInfo)
         let plain = try cipher.decrypt(peerPayload)
         guard plain.count == AdbPairingClient.peerInfoSize else {
             throw AdbError.protocolViolation("对端 PeerInfo 结构异常（\(plain.count) 字节，期望 \(AdbPairingClient.peerInfoSize)）")
         }
+        onPhase?("收到设备信息，配对完成")
         let peerType = UInt32(plain[0]) | (UInt32(plain[1]) << 8)
             | (UInt32(plain[2]) << 16) | (UInt32(plain[3]) << 24)
         return Outcome(peerType: peerType,
@@ -112,6 +122,11 @@ final class AdbPairingClient {
         tls = nil
         channel?.close()
         channel = nil
+    }
+
+    /// 用户点「取消配对」：关掉 socket，让阻塞中的读立刻返回
+    func cancel() {
+        close()
     }
 
     private static func parseName(_ data: [UInt8]) -> String? {

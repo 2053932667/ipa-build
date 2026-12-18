@@ -119,10 +119,18 @@ struct ConnectView: View {
                         Label("开始配对", systemImage: "link.badge.plus")
                     }
                     .disabled(model.isBusy)
+                    if model.isBusy {
+                        Button("取消配对", role: .destructive) {
+                            model.cancelPair()
+                        }
+                    }
                     if !model.pairing.isEmpty {
-                        Text(model.pairing)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if model.isBusy { ProgressView().controlSize(.mini) }
+                            Text(model.pairing)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Text("设备端：设置 → 开发者选项 → 无线调试 → 使用配对码配对设备。配对成功后，把上一页显示的「IP 和端口」填到上面的端口里再连接。")
                         .font(.caption)
