@@ -36,6 +36,11 @@ final class Tls13Client {
         self.signer = signer
     }
 
+    /// 把读超时透传给底层 socket（服务端可能迟迟不响应）
+    func setReadTimeout(_ seconds: TimeInterval) {
+        (channel as? SocketChannel)?.setReadTimeout(seconds)
+    }
+
     // MARK: 握手
 
     func handshake() throws {
@@ -441,4 +446,5 @@ final class TlsChannel: AdbChannel {
     func read(max: Int) throws -> Data { try tls.read(max: max) }
     func write(_ data: Data) throws { try tls.write(data) }
     func close() {}
+    func setReadTimeout(_ seconds: TimeInterval) { tls.setReadTimeout(seconds) }
 }

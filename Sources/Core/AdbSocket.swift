@@ -7,6 +7,12 @@ protocol AdbChannel: AnyObject {
     func read(max: Int) throws -> Data
     func write(_ data: Data) throws
     func close()
+    /// 握手阶段临时设置读超时（0 = 无限等待）
+    func setReadTimeout(_ seconds: TimeInterval)
+}
+
+extension AdbChannel {
+    func setReadTimeout(_ seconds: TimeInterval) {}
 }
 
 /// BSD socket 通道。比 Network.framework 更省事：读写都是同步阻塞、可被 close() 打断
@@ -15,14 +21,20 @@ final class SocketChannel: AdbChannel {
     private let lock = NSLock()
 
     init(host: String, port: UInt16, timeout: TimeInterval = 8) throws {
-        var hints = addrinfo(ai_flags: 0,
-                             ai_family: AF_UNSPEC,
-                             ai_socktype: SOCK_STREAM,
-                             ai_protocol: 0,
-                             ai_addrlen: 0,
-                             ai_addr: nil,
-                             ai_canonname: nil,
-                             ai_next: nil)
+        // 逐字段赋值：Linux 与 Darwin 的 addrinfo 字段顺序不同，避免位置参数踩坑
+        var hints = addrinfo()
+        hints.ai_flags = 0
+        hints.ai_family = AF_UNSPEC
+        #if canImport(Darwin)
+        hints.ai_socktype = SOCK_STREAM
+        #else
+        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #endif
+        hints.ai_protocol = 0
+        hints.ai_addrlen = 0
+        hints.ai_addr = nil
+        hints.ai_canonname = nil
+        hints.ai_next = nil
         var result: UnsafeMutablePointer<addrinfo>?
         let status = getaddrinfo(host, String(port), &hints, &result)
         guard status == 0, let list = result else {
