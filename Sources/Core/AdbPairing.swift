@@ -16,8 +16,9 @@ final class AdbPairingClient {
         case peerInfo = 1
     }
 
-    private static let peerInfoSize = 8196          // uint32 type + 8192 data
-    private static let peerInfoDataSize = 8192
+    /// AOSP `struct PeerInfo { uint32 type; uint8 data[8188]; }` —— 整个结构正好 8192 字节
+    private static let peerInfoSize = 8192
+    private static let peerInfoDataSize = 8192 - 4
     private static let peerTypeRsaPublicKey: UInt32 = 1
     private static let clientName: [UInt8] = Array("adb pair client".utf8) + [0]
     private static let serverName: [UInt8] = Array("adb pair server".utf8) + [0]
@@ -98,7 +99,7 @@ final class AdbPairingClient {
         let (_, peerPayload) = try readPacket(expected: .peerInfo)
         let plain = try cipher.decrypt(peerPayload)
         guard plain.count == AdbPairingClient.peerInfoSize else {
-            throw AdbError.protocolViolation("对端 PeerInfo 结构异常（\(plain.count) 字节）")
+            throw AdbError.protocolViolation("对端 PeerInfo 结构异常（\(plain.count) 字节，期望 \(AdbPairingClient.peerInfoSize)）")
         }
         let peerType = UInt32(plain[0]) | (UInt32(plain[1]) << 8)
             | (UInt32(plain[2]) << 16) | (UInt32(plain[3]) << 24)
