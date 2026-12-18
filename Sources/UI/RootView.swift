@@ -177,6 +177,15 @@ struct ConnectView: View {
                         Label("连接方式说明", systemImage: "questionmark.circle")
                     }
                 }
+
+                Section {
+                    HStack {
+                        Text("版本")
+                        Spacer()
+                        Text(AppInfo.versionText)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .navigationTitle("无线 ADB 管理器")
             .sheet(isPresented: $showHelp) {
@@ -494,5 +503,16 @@ struct SettingsView: View {
                 Button("取消", role: .cancel) {}
             }
         }
+    }
+}
+
+// MARK: - 版本信息
+
+enum AppInfo {
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
     }
 }
