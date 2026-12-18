@@ -261,7 +261,7 @@ enum PairingDiagnostics {
 
     private static func alertDescription(in text: String) -> String {
         guard let range = text.range(of: "desc=") else { return "" }
-        let number = text[range.upperBound...].prefix { $0.isNumber }
+        let number = String(text[range.upperBound...].prefix { $0.isNumber })
         switch number {
         case "40": return "（handshake_failure）"
         case "42": return "（bad_certificate）"
