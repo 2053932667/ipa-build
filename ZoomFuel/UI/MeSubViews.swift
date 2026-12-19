@@ -565,7 +565,7 @@ struct SettingsView: View {
     @State private var diag = WidgetBridge.Diagnosis()
 
     /// 装完能一眼看出是不是新包
-    static let buildTag = "r55 · 1217 预约空调周期可选"
+    static let buildTag = "r56 · 1219 充电与预热入口"
 
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

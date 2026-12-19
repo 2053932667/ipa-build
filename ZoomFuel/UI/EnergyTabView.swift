@@ -3,6 +3,8 @@ import SwiftUI
 struct EnergyTabView: View {
     @EnvironmentObject private var state: AppState
     @State private var showSchedule = false
+    @State private var showHeat = false
+    @State private var showAir = false
     @State private var batteryKwh: String = "66"
     @State private var priceValley: String = "0.30"
     @State private var priceFlat: String = "0.60"
@@ -28,12 +30,27 @@ struct EnergyTabView: View {
         }
         .task { await loadTasks() }
         .onChange(of: showSchedule) { _, showing in
-            // 从预约面板回来就重拉一次任务，否则卡片上还写着「未预约」
+            if !showing { Task { await loadTasks() } }
+        }
+        .onChange(of: showHeat) { _, showing in
+            if !showing { Task { await loadTasks() } }
+        }
+        .onChange(of: showAir) { _, showing in
             if !showing { Task { await loadTasks() } }
         }
         .sheet(isPresented: $showSchedule) {
             ChargeScheduleView(task: chargeTasks.first,
                                reload: { Task { await loadTasks() } })
+                .environmentObject(state)
+        }
+        .sheet(isPresented: $showHeat) {
+            BatteryHeatView(task: heatTasks.first,
+                            reload: { Task { await loadTasks() } })
+                .environmentObject(state)
+        }
+        .sheet(isPresented: $showAir) {
+            AirScheduleView(task: airTasks.first,
+                            reload: { Task { await loadTasks() } })
                 .environmentObject(state)
         }
     }
@@ -43,19 +60,43 @@ struct EnergyTabView: View {
     private var scheduleTasksCard: some View {
         ZoomCard(padding: 4) {
             VStack(spacing: 0) {
-                ZoomListRow(icon: "clock.arrow.circlepath", title: "预约充电",
-                            subtitle: taskText(chargeTasks, empty: "未预约"),
-                            showsChevron: !chargeTasks.isEmpty)
+                Button { showSchedule = true } label: {
+                    ZoomListRow(icon: "clock.arrow.circlepath", title: "预约充电",
+                                subtitle: chargeTaskText)
+                }
+                .buttonStyle(.plain)
                 Divider().overlay(Theme.stroke).padding(.leading, 44)
-                ZoomListRow(icon: "thermometer.sun", title: "电池预热",
-                            subtitle: taskText(heatTasks, empty: "未预约"),
-                            showsChevron: !heatTasks.isEmpty)
+                Button { showHeat = true } label: {
+                    ZoomListRow(icon: "thermometer.sun", title: "电池预热",
+                                subtitle: heatTaskText)
+                }
+                .buttonStyle(.plain)
                 Divider().overlay(Theme.stroke).padding(.leading, 44)
-                ZoomListRow(icon: "wind", title: "预约空调",
-                            subtitle: airTaskText,
-                            showsChevron: !airTasks.isEmpty)
+                Button { showAir = true } label: {
+                    ZoomListRow(icon: "wind", title: "预约空调",
+                                subtitle: airTaskText)
+                }
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    /// 充电预约：22:00 · 已开启 / 未开启
+    private var chargeTaskText: String {
+        guard let t = chargeTasks.first else { return "未预约 · 点按设置" }
+        let raw = t.str("timeHour") ?? t.str("startTime") ?? ""
+        let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
+        let time = hm.count >= 5 ? hm : "已设置"
+        return "预约 \(time) · " + (AppState.isTaskActive(t) ? "已开启" : "已停用")
+    }
+
+    /// 电池预热：07:00 · 已开启 / 已关闭
+    private var heatTaskText: String {
+        guard let t = heatTasks.first else { return "未设置 · 点按开启" }
+        let raw = t.str("timeHour") ?? t.str("stopTime") ?? ""
+        let hm = String((raw.split(separator: " ").last.map(String.init) ?? raw).prefix(5))
+        let time = hm.count >= 5 ? hm : "已设置"
+        return "\(time) · " + (AppState.isTaskActive(t) ? "已开启" : "已关闭")
     }
 
     private var airTaskText: String {
@@ -82,7 +123,7 @@ struct EnergyTabView: View {
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
         heatTasks = await state.taskList("battery-heating")
-        airTasks = await state.taskList("air")
+        airTasks = await state.activeTasks("air")
     }
 
     private var header: some View {
@@ -138,13 +179,22 @@ struct EnergyTabView: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                showSchedule = true
-            } label: {
-                Label("预约充电", systemImage: "clock.arrow.circlepath")
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    showSchedule = true
+                } label: {
+                    Label("预约充电", systemImage: "clock.arrow.circlepath")
+                }
+                .buttonStyle(ZoomGhostButtonStyle())
+
+                Button {
+                    showHeat = true
+                } label: {
+                    Label("电池预热", systemImage: "thermometer.sun")
+                }
+                .buttonStyle(ZoomGhostButtonStyle())
             }
-            .buttonStyle(ZoomGhostButtonStyle())
 
             HoldToConfirmButton(title: "解锁充电枪", subtitle: "长按", tint: Theme.fuel,
                                 busy: state.isRunning("unlockChargingGun")) {

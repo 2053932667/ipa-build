@@ -1068,13 +1068,21 @@ final class AppState: ObservableObject {
     }
 
     /// kind: charge / battery-heating / air
+    /// 注意：服务端会把已取消的预约也留在列表里（active=false），
+    /// 这里不做过滤——充电、预热要能显示「已停用」，需要过滤的地方用 activeTasks / activeFirst。
     func taskList(_ kind: String) async -> [JSONObject] {
         guard creds.hasCar else { return [] }
-        let rows = (try? await vehicleSvc.tasks(kind: kind, token: creds.carToken, carId: creds.carId)) ?? []
-        // 服务端会把已取消的预约也留在列表里（active=false），别让它继续显示成「已预约」
-        return rows.filter { t in
-            guard let a = t.str("active")?.lowercased() else { return true }
-            return !(a == "false" || a == "0" || a == "disable")
-        }
+        return (try? await vehicleSvc.tasks(kind: kind, token: creds.carToken, carId: creds.carId)) ?? []
+    }
+
+    /// 只看还在生效的预约（active 缺省视为生效）
+    static func isTaskActive(_ t: JSONObject) -> Bool {
+        guard let a = t.str("active")?.lowercased() else { return true }
+        return !(a == "false" || a == "0" || a == "disable")
+    }
+
+    func activeTasks(_ kind: String) async -> [JSONObject] {
+        let rows = await taskList(kind)
+        return rows.filter { Self.isTaskActive($0) }
     }
 }
