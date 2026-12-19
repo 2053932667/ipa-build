@@ -1,11 +1,13 @@
 name: iOS 网页提交编译
+
 # 由服务器 worker.sh 通过 workflow_dispatch 触发，参数来自网页表单
 # 必须存在于仓库默认分支，worker.sh 会自动把它提交上去
 #
 # 支持三种工程形态：
 #   1. 已有 .xcworkspace / .xcodeproj（标准 Xcode 工程 / CocoaPods）
 #   2. 只有 project.yml（XcodeGen 工程，自动生成后再编译）
-#   3. 只有 Package.swift（SwiftPM：能编译，但只有含 App target 的包才会产出 .ipa）
+#   3. 只有 Package.swift 的 SPM 库（本 workflow 不处理，需自行改造）
+
 on:
   workflow_dispatch:
     inputs:
@@ -32,94 +34,35 @@ concurrency:
   group: ios-web-${{ inputs.ref_tag }}
   cancel-in-progress: false
 
-env:
-  # 缓存整体版本号：改了编译参数（比如换 Xcode 大版本）就把 v2 往上加，强制重建缓存
-  CACHE_PREFIX: ios-web-v2
-  HOMEBREW_NO_AUTO_UPDATE: '1'
-  HOMEBREW_NO_INSTALL_CLEANUP: '1'
-
 jobs:
   build:
     # 镜像名的可用性一直在变，用 latest 最省心。
     # 若报 "The configuration 'macos-XX-...' is not supported"，依次换成：
     #   macos-latest → macos-15 → macos-15-intel → macos-14
-    # 账号是 Team/Enterprise 且想更快：换成 macos-26-large（12 核/30G，$0.077/min）
     runs-on: macos-latest
     timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: ${{ inputs.project_dir }}
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          # 只构建，不需要完整历史。若构建脚本依赖 git describe / tag，把这里改回 0
-          fetch-depth: 1
 
       - name: 打印工具链与参数
         run: |
           xcodebuild -version
           xcrun -sdk iphoneos --show-sdk-version
-          echo "cpu=$(sysctl -n hw.ncpu) mem_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
-          df -h / | tail -1
-          echo "runner_arch   : ${{ runner.arch }}"
           echo "project_dir   : ${{ inputs.project_dir }}"
           echo "scheme        : ${{ inputs.scheme }}"
           echo "configuration : ${{ inputs.configuration }}"
           echo "ref_tag       : ${{ inputs.ref_tag }}"
 
-      # ★ 编译缓存（COMPILATION_CACHE_*）是 Xcode 26 起才有的功能。
-      #   macos-latest（macOS 26 镜像）默认就是 26.x，无需处理；
-      #   macos-15 / macos-15-intel 默认 Xcode 是 16.4，必须显式切换，否则参数被静默忽略。
-      #   这里只升不降：当前已 >= 26 就不动，避免把更新的默认版本降下来。
-      - name: 选择 Xcode（26 及以上才有编译缓存）
-        run: |
-          set +e
-          CUR=$(xcodebuild -version | head -1 | awk '{print $2}')
-          MAJ=${CUR%%.*}
-          if [ "$MAJ" -ge 26 ]; then
-            echo "当前 Xcode $CUR，已支持编译缓存，保持不动"
-          else
-            CAND=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1)
-            if [ -n "$CAND" ]; then
-              echo "当前 Xcode $CUR 不支持编译缓存，切换到 $CAND"
-              sudo xcode-select -s "$CAND"
-            else
-              echo "::warning::本机没有 Xcode_26*.app，COMPILATION_CACHE_* 参数会被忽略（构建仍可成功，只是没有缓存）"
-            fi
-          fi
-          xcodebuild -version
-          xcrun -sdk iphoneos --show-sdk-version
-
-      # ★ 提速第一项：把依赖、Homebrew 下载、SWIFT 包、编译缓存统一挂上
-      #   - Pods / ~/.cocoapods：省掉重复解析与下载
-      #   - .cas：Xcode 26 编译缓存（内容寻址，跨 scheme 混放不会出错，只影响命中率）
-      #   - build/SourcePackages：注意路径必须跟 -derivedDataPath build 对应
-      - name: 恢复缓存
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cocoapods
-            ~/Library/Caches/CocoaPods
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Caches/Homebrew
-            ${{ github.workspace }}/${{ inputs.project_dir }}/Pods
-            ${{ github.workspace }}/${{ inputs.project_dir }}/build/SourcePackages
-            ${{ github.workspace }}/${{ inputs.project_dir }}/.cas
-          # 末尾带 runner.arch：arm64 与 Intel 的编译产物不同，分开存避免互相污染、浪费 10GB 配额
-          key: ${{ env.CACHE_PREFIX }}-${{ inputs.project_dir }}-${{ inputs.scheme }}-${{ inputs.configuration }}-${{ runner.arch }}-${{ hashFiles('**/Podfile.lock', '**/Package.resolved', '**/project.yml', '**/*.xcodeproj/project.pbxproj') }}
-          restore-keys: |
-            ${{ env.CACHE_PREFIX }}-${{ inputs.project_dir }}-${{ inputs.scheme }}-${{ inputs.configuration }}-${{ runner.arch }}-
-            ${{ env.CACHE_PREFIX }}-${{ inputs.project_dir }}-${{ inputs.scheme }}-${{ inputs.configuration }}-
-            ${{ env.CACHE_PREFIX }}-
-
       - name: 查看工程目录内容
+        working-directory: ${{ inputs.project_dir }}
         run: |
           ls -la
           echo "--- 查找工程文件 ---"
           ls -d *.xcodeproj *.xcworkspace project.yml Podfile Package.swift 2>/dev/null || echo "未发现工程描述文件"
 
       - name: 生成 Xcode 工程（XcodeGen）
+        working-directory: ${{ inputs.project_dir }}
         run: |
           if [ -f project.yml ] && [ -z "$(ls -d *.xcodeproj 2>/dev/null)" ]; then
             echo "检测到 project.yml 且无 .xcodeproj，用 XcodeGen 生成"
@@ -135,63 +78,44 @@ jobs:
           ls -d *.xcodeproj *.xcworkspace 2>/dev/null || true
 
       - name: 安装 CocoaPods 依赖
+        working-directory: ${{ inputs.project_dir }}
         run: |
           if [ -f Podfile ]; then
-            if ! command -v pod >/dev/null 2>&1; then
-              sudo gem install cocoapods --no-document
-            fi
-            # ⚠️ 已去掉 --repo-update：它每次都会全量拉 spec 仓库，是最慢的一步。
-            # Pods 与 ~/.cocoapods 已缓存，正常情况几十秒内完成。
-            # 如果你确实需要拉最新 pod 版本，把 --repo-update 加回来即可。
-            pod install
-          else
-            echo "无 Podfile，跳过"
+            sudo gem install cocoapods --no-document
+            pod install --repo-update
           fi
 
       - name: 列出可用 scheme（排错用）
+        working-directory: ${{ inputs.project_dir }}
         run: |
           set +e
-          WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v project.xcworkspace | head -n1)
-          PJ=$(ls -d *.xcodeproj 2>/dev/null | head -n1)
-          if [ -n "$WS" ]; then
-            xcodebuild -list -workspace "$WS"
-          elif [ -n "$PJ" ]; then
-            xcodebuild -list -project "$PJ"
+          if [ -d "$(ls -d *.xcworkspace 2>/dev/null | grep -v project.xcworkspace | head -n1)" ]; then
+            xcodebuild -list -workspace "$(ls -d *.xcworkspace | grep -v project.xcworkspace | head -n1)"
           else
-            echo "无 Xcode 工程文件，跳过（SwiftPM 包）"
+            xcodebuild -list -project "$(ls -d *.xcodeproj | head -n1)"
           fi
           exit 0
 
-      - name: 识别 workspace / project / package
+      - name: 识别 workspace 或 project
         id: target
+        working-directory: ${{ inputs.project_dir }}
         run: |
           set -e
           WS=$(ls -d *.xcworkspace 2>/dev/null | grep -v 'project.xcworkspace' | head -n1 || true)
           PJ=$(ls -d *.xcodeproj 2>/dev/null | head -n1 || true)
           if [ -n "$WS" ]; then
             echo "flag=-workspace $WS" >> "$GITHUB_OUTPUT"
-            echo "kind=workspace" >> "$GITHUB_OUTPUT"
             echo "使用 workspace: $WS"
           elif [ -n "$PJ" ]; then
             echo "flag=-project $PJ" >> "$GITHUB_OUTPUT"
-            echo "kind=project" >> "$GITHUB_OUTPUT"
             echo "使用 project: $PJ"
-          elif [ -f Package.swift ]; then
-            echo "flag=" >> "$GITHUB_OUTPUT"
-            echo "kind=package" >> "$GITHUB_OUTPUT"
-            echo "::warning::使用 SwiftPM 包构建：只有含 App target 的包才会产出 .ipa"
           else
-            echo "::error::工程目录下找不到 .xcworkspace / .xcodeproj / Package.swift，也没有可用的 project.yml"
+            echo "::error::工程目录下找不到 .xcworkspace / .xcodeproj，也没有可用的 project.yml"
             exit 1
           fi
 
-      # ★ 提速第二项：精简构建参数
-      #   ARCHS=arm64                只出真机架构，不带模拟器
-      #   ENABLE_TESTABILITY=NO      出包不需要 testability
-      #   COMPILER_INDEX_STORE_ENABLE=NO  不写索引库
-      #   DEBUG_INFORMATION_FORMAT=dwarf  不生成 dSYM（如需符号化，去掉这行）
-      # ★ 提速第三项：Xcode 26 编译缓存（内容寻址），显式放在 .cas 以便被 actions/cache 保住
       - name: 编译（未签名）
+        working-directory: ${{ inputs.project_dir }}
         run: |
           set -o pipefail
           xcodebuild build \
@@ -201,34 +125,18 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            ONLY_ACTIVE_ARCH=NO \
-            ARCHS=arm64 \
-            ENABLE_TESTABILITY=NO \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            DEBUG_INFORMATION_FORMAT=dwarf \
-            COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_CAS_PATH="$PWD/.cas" \
-            2>&1 | tee build.log
-
-      - name: 打印编译耗时摘要
-        if: always()
-        run: |
-          echo "===== Build Timing Summary ====="
-          awk '/Build Timing Summary/{f=1} f' build.log | head -80 || true
-          echo "===== 缓存命中情况（看 cache 是否恢复成功）====="
-          grep -i -E 'CompilationCache|compilation cache' build.log | head -20 || true
+            CODE_SIGN_ENTITLEMENTS=""
 
       - name: 打包成未签名 IPA
+        working-directory: ${{ inputs.project_dir }}
         run: |
           set -e
-          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1 || true)
+          APP=$(find "build/Build/Products/${{ inputs.configuration }}-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
           if [ -z "$APP" ]; then
-            echo "::error::没有找到 .app 产物。检查：1) Scheme 是否填对 2) 工程是否含 App target 3) 上面编译日志里的报错"
+            echo "::error::没有找到 .app 产物，检查 Scheme 是否填对"
             exit 1
           fi
           NAME=$(basename "$APP" .app)
@@ -245,12 +153,3 @@ jobs:
           path: ${{ inputs.project_dir }}/out/*.ipa
           retention-days: 3
           if-no-files-found: error
-
-      - name: 失败时上传编译日志
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: ${{ inputs.project_dir }}/build.log
-          retention-days: 3
-          if-no-files-found: ignore
