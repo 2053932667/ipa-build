@@ -198,7 +198,7 @@ struct AirScheduleView: View {
         var tasks: [JSONObject] = []
         for delay in [0.6, 1.6] as [Double] {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            tasks = await state.activeTasks("air")
+            tasks = await state.taskList("air")
             if !tasks.isEmpty { break }
         }
         if tasks.isEmpty {

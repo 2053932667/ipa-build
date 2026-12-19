@@ -37,10 +37,10 @@ struct ClimateView: View {
                 }
             }
         }
-        .task { airTask = await state.activeTasks("air").first }
+        .task { airTask = await state.taskList("air").first }
         .sheet(isPresented: $showAirSchedule) {
             AirScheduleView(task: airTask, reload: {
-                Task { airTask = await state.activeTasks("air").first }
+                Task { airTask = await state.taskList("air").first }
             })
             .environmentObject(state)
         }

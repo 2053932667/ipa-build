@@ -911,7 +911,7 @@ struct CarTabView: View {
 
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
-        airTasks = await state.activeTasks("air")
+        airTasks = await state.taskList("air")
     }
 
     /// 预约空调摘要：有预约显示「预约 07:30 · 26°」，没有显示「未预约」
