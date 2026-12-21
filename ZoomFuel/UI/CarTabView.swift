@@ -257,10 +257,20 @@ struct CarTabView: View {
                 ? "锁止状态待确认 · 点按可解锁"
                 : other.joined(separator: " · ")
         }
-        if v.doorsLocked == nil && homeIssues.isEmpty { return "锁车状态未上报 · 下拉刷新" }
-        return homeIssues.isEmpty
-            ? "已锁车 · 门窗已关 · 空调已关"
-            : homeIssues.joined(separator: " · ")
+        if v.doorsLocked == nil && homeIssues.isEmpty && !v.charging && !v.chargeGunConnected {
+            return "锁车状态未上报 · 下拉刷新"
+        }
+        if homeIssues.isEmpty {
+            // 充电时顶部直接把功率和预计充满亮出来，不用翻到能量页
+            if v.charging || v.chargeGunConnected {
+                var parts = [v.charging ? "充电中" : "已插枪"]
+                if !v.chargePowerText.isEmpty { parts.append(v.chargePowerText) }
+                if !v.remainChargeShortText.isEmpty { parts.append("\(v.remainChargeShortText) 充满") }
+                return parts.joined(separator: " · ")
+            }
+            return "已锁车 · 门窗已关 · 空调已关"
+        }
+        return homeIssues.joined(separator: " · ")
     }
 
     // MARK: - 续航 + 电量油量 + 车图
@@ -911,7 +921,7 @@ struct CarTabView: View {
 
     private func loadTasks() async {
         chargeTasks = await state.taskList("charge")
-        airTasks = await state.taskList("air")
+        airTasks = await state.activeTasks("air")
     }
 
     /// 预约空调摘要：有预约显示「预约 07:30 · 26°」，没有显示「未预约」
@@ -931,15 +941,23 @@ struct CarTabView: View {
         if v.chargeGunConnected { return "已插枪" }
         return "未充电"
     }
+    /// 充电中：功率 + 预计充满，例如「6.8 kW · 约 1h20m 充满」
     private var chargeSubtitle: String {
         guard let v else { return "未同步" }
         if v.charging {
-            let min = v.remainChargeMin
-            let tail = min > 0 ? "剩余 \(min / 60)h\(min % 60)m" : "功率 \(Int(v.chargePower))kW"
-            return "充电 · \(tail)"
+            let power = v.chargePowerText
+            let left = v.remainChargeShortText
+            if !power.isEmpty && !left.isEmpty { return "\(power) · \(left) 充满" }
+            if !power.isEmpty { return "\(power) · 计算充满时间中" }
+            if !left.isEmpty { return "\(left) 充满" }
+            return "充电中 · 等待车端数据"
         }
-        if v.chargeGunConnected { return "已插枪 · 未开始" }
-        return "未充电 · 电池 \(String(format: "%.1f", batteryKwh))kWh"
+        if v.chargeGunConnected {
+            // 插枪但没充：把预约/功率也带出来，避免“已插枪”后面什么信息都没有
+            let p = v.chargePowerText
+            return p.isEmpty ? "已插枪 · 未开始充电" : "已插枪 · \(p)"
+        }
+        return "电池 \(String(format: "%.1f", batteryKwh))kWh · 未充电"
     }
 
     private var sentryValue: String { (v?.sentryOn == true) ? "守护中" : "已关闭" }
