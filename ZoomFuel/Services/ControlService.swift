@@ -7,6 +7,8 @@ struct ControlOutcome {
     var status: String
     var code: String
     var message: String
+    /// 服务端回包原文，失败时直接给用户看，省得再猜
+    var raw: String = ""
 }
 
 /// 云端车控。三步顺序不能乱：createPinVerifyCode → security/key → execute
@@ -55,33 +57,56 @@ struct ControlService {
         }
 
         var fields = ["s": cipher, "carId": carId, "token": token, "isNev": "0"]
+        // 官方 App（CloudControlImpl）除把参数塞进密文 s，还把同一批参数平铺成表单字段
+        // 再发一遍（putIfAbsent）；服务端有的校验只认表单那份，所以一开始就都带上。
+        for (k, v) in Self.formArgs(params: params, jsonParams: jsonParams) { fields[k] = v }
         var resp = try await api.postForm("/app-third/api/v4/control/execute", fields: fields)
 
-        // 40008 + 带参数：部分指令要求参数平铺在表单外层
-        if codeString(resp) == "40008", !params.isEmpty || !jsonParams.isEmpty {
+        // 40008 / 空回包：改成「参数只放表单、密文里不带」，官方另一种下发形态
+        if hasArgs(params: params, jsonParams: jsonParams),
+           controlCode(resp) == "40008" || controlCode(resp).isEmpty {
             var outer = inner
             for k in params.keys { outer.removeValue(forKey: k) }
             for k in jsonParams.keys { outer.removeValue(forKey: k) }
             let plain2 = try compactJSON(outer)
             if let cipher2 = RSATool.encrypt(plain2, with: key) {
-                fields["s"] = cipher2
-                for (k, v) in params { fields[k] = v }
-                for (k, v) in jsonParams { fields[k] = "\(v)" }
-                resp = try await api.postForm("/app-third/api/v4/control/execute", fields: fields)
+                var f2 = ["s": cipher2, "carId": carId, "token": token, "isNev": "0"]
+                for (k, v) in Self.formArgs(params: params, jsonParams: jsonParams) { f2[k] = v }
+                resp = try await api.postForm("/app-third/api/v4/control/execute", fields: f2)
             }
         }
 
-        let code = codeString(resp)
+        let code = controlCode(resp)
         guard code == "0" else {
             return ControlOutcome(ok: false, taskId: nil, status: "",
-                                  code: code, message: resp.str("msg") ?? "下发失败")
+                                  code: code,
+                                  message: controlMessage(resp) ?? "下发失败",
+                                  raw: rawJSON(resp))
         }
         let d = unwrap(resp)
         return ControlOutcome(ok: true,
-                              taskId: d.str("taskId") ?? d.str("task_id"),
+                              taskId: d.str("taskId") ?? d.str("task_id") ?? resp.str("taskId"),
                               status: d.str("handleStatus") ?? "Initialized",
                               code: "0",
-                              message: resp.str("msg") ?? "指令发送成功")
+                              message: controlMessage(resp) ?? "指令发送成功",
+                              raw: rawJSON(resp))
+    }
+
+    /// 平铺到表单的业务参数（去掉协议自带键，避免覆盖 s/carId/token）
+    static func formArgs(params: [String: String], jsonParams: [String: Any]) -> [String: String] {
+        let reserved: Set<String> = ["s", "carId", "token", "isNev",
+                                     "cmd", "type", "deviceId", "pin", "pinVerifyCode"]
+        var out: [String: String] = [:]
+        for (k, v) in params where !v.isEmpty && !reserved.contains(k) { out[k] = v }
+        for (k, v) in jsonParams where !reserved.contains(k) {
+            if let s = v as? String, s.isEmpty { continue }
+            out[k] = "\(v)"
+        }
+        return out
+    }
+
+    private func hasArgs(params: [String: String], jsonParams: [String: Any]) -> Bool {
+        !Self.formArgs(params: params, jsonParams: jsonParams).isEmpty
     }
 
     // MARK: - 回执
@@ -95,12 +120,13 @@ struct ControlService {
         let d = unwrap(resp)
         let status = d.str("handleStatus") ?? ""
         let hcode = d.str("handleCode") ?? ""
-        let desc = d.str("handleDesc") ?? d.str("desc") ?? d.str("msg") ?? ""
+        let desc = d.str("handleDesc") ?? d.str("desc") ?? controlMessage(resp) ?? ""
         let lower = status.lowercased()
         let ok = !inFlight.contains(lower)
             && (lower.contains("success") || lower.contains("completed")
                 || desc.contains("成功") || desc.contains("已处于"))
-        return ControlOutcome(ok: ok, taskId: taskId, status: status, code: hcode, message: desc)
+        return ControlOutcome(ok: ok, taskId: taskId, status: status, code: hcode,
+                              message: desc, raw: rawJSON(d))
     }
 
     /// 轮询到终态。execute 后 2 秒采样几乎必然still Runing，所以要等。

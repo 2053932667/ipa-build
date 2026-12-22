@@ -58,3 +58,40 @@ func codeString(_ obj: JSONObject) -> String {
     if let n = obj["code"] as? NSNumber { return n.stringValue }
     return ""
 }
+
+/// 控车接口的「码」口径照 APK IovJsonKt：
+/// 先找 code / status_code / resultCode，再看 success=true（布尔或字符串），
+/// 都没有就是空串——空串说明这是服务端没按约定封装的回包，得看原文。
+func controlCode(_ obj: JSONObject) -> String {
+    for k in ["code", "status_code", "resultCode"] {
+        if let s = obj.str(k) { return s }
+    }
+    if let b = obj["success"] as? Bool { return b ? "0" : "" }
+    if let s = obj["success"] as? String {
+        let t = s.lowercased()
+        if t == "true" { return "0" }
+    }
+    if let n = obj["status"] as? NSNumber, n.intValue == 200 { return "0" }
+    return ""
+}
+
+/// 错误文案口径照 APK IovJsonKt.errorMessage：msg / message / errorMsg，
+/// 有些接口把提示塞在 data 里，一并兜住。
+func controlMessage(_ obj: JSONObject) -> String? {
+    for k in ["msg", "message", "errorMsg", "desc", "error"] {
+        if let s = obj.str(k) { return s }
+    }
+    if let d = obj["data"] as? JSONObject {
+        for k in ["msg", "message", "errorMsg"] {
+            if let s = d.str(k) { return s }
+        }
+    }
+    return nil
+}
+
+/// 回包原文（排序后压成一行，供「控件调试」和失败提示展示）
+func rawJSON(_ obj: JSONObject, limit: Int = 600) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+          let text = String(data: data, encoding: .utf8) else { return "" }
+    return text.count > limit ? String(text.prefix(limit)) + "…" : text
+}

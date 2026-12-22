@@ -753,8 +753,8 @@ final class AppState: ObservableObject {
                     if sent.code == "5" || sent.message.contains("未设置") || sent.message.contains("未绑定") {
                         show("这个账号还没设置控车密码，只能先去官方 App 设一次 6 位数", ok: false)
                     } else {
-                        // 弹数字键盘，不覆盖用户正在看的页面
-                        pinPrompt = PinPrompt(command: cloud, params: params,
+                        // 弹数字键盘，不覆盖用户正在看的页面（jsonParams 必须一起带回去重发）
+                        pinPrompt = PinPrompt(command: cloud, params: params, jsonParams: jsonParams,
                                               message: sent.message.isEmpty ? "请输入 6 位控车密码" : sent.message)
                     }
                     return sent
@@ -770,7 +770,9 @@ final class AppState: ObservableObject {
                     show("这台设备还没登记，先验证一下", ok: false)
                     return sent
                 }
-                show(sent.message.isEmpty ? "下发失败 code=\(sent.code)" : sent.message, ok: false)
+                show(sent.message.isEmpty
+                     ? "下发失败 code=\(sent.code.isEmpty ? "空" : sent.code)"
+                     : sent.message, ok: false)
                 return sent
             }
             guard waitForResult else {
@@ -801,7 +803,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 把这次 execute 的返回记下来（设置页展示，方便对照 Python 的输出）
+    /// 把这次 execute 的返回记下来（设置页展示，失败时能直接看到服务端原文）
     private func recordDebug(_ cloud: String, _ r: ControlOutcome, pin: String?) {
         let t = DateFormatter()
         t.dateFormat = "HH:mm:ss"
@@ -809,8 +811,9 @@ final class AppState: ObservableObject {
         \(t.string(from: Date()))  cmd=\(cloud)
         deviceId=\(creds.deviceId)
         pin=\(pin == nil ? "无" : "已带(\(pin!.count)位)")
-        ok=\(r.ok) code=\(r.code) task=\(r.taskId ?? "-")
+        ok=\(r.ok) code=\(r.code.isEmpty ? "空" : r.code) task=\(r.taskId ?? "-")
         msg=\(r.message)
+        raw=\(r.raw.isEmpty ? "-" : r.raw)
         """
     }
 
@@ -870,7 +873,8 @@ final class AppState: ObservableObject {
     func submitPin(_ pin: String) async -> Bool {
         guard let prompt = pinPrompt else { return false }
         pinPrompt = nil
-        let r = await perform(prompt.command, params: prompt.params, pin: pin)
+        let r = await perform(prompt.command, params: prompt.params,
+                              jsonParams: prompt.jsonParams, pin: pin)
         guard let r else { return false }
         if r.ok {
             PinVault.save(pin)
@@ -878,6 +882,7 @@ final class AppState: ObservableObject {
         }
         if needsPin(r) {
             pinPrompt = PinPrompt(command: prompt.command, params: prompt.params,
+                                  jsonParams: prompt.jsonParams,
                                   message: r.message.isEmpty ? "控车密码不正确" : r.message)
             show("控车密码不正确", ok: false)
             return false

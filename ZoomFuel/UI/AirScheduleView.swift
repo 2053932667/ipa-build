@@ -187,32 +187,59 @@ struct AirScheduleView: View {
 
     private func apply() async {
         sending = true; defer { sending = false }
-        let json = args
+        let base = args
+        // 变体 1：APK 原样（taskId / airTemperature / airTempSupplement / timeHour / weeks）
+        // 变体 2：补 active=true。服务端有的批次把预约当「启用型任务」解析，缺 active 会回参数错误
+        var tries: [(String, [String: Any])] = [("原样", base)]
+        var withActive = base
+        withActive["active"] = "true"
+        tries.append(("补 active", withActive))
 
-        let sent = await state.perform("ReserveCycleOpenAir", jsonParams: json)
-        guard let sent, sent.ok else {
-            resultText = "下发失败：code=\(sent?.code ?? "-") \(sent?.message ?? "")"
-            return
-        }
-        // 任务接口是异步落库，多查两次再判
-        var tasks: [JSONObject] = []
-        for delay in [0.6, 1.6] as [Double] {
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            tasks = await state.activeTasks("air")
-            if !tasks.isEmpty { break }
-        }
-        if tasks.isEmpty {
-            resultText = """
-            服务端回了成功（task=\(sent.taskId ?? "-")），但 air-tasks 仍为空。
-            timeHour=\(json["timeHour"] ?? "") weeks=\(json["weeks"] ?? "") airTemperature=\(temp) taskId=\(taskId.isEmpty ? "空" : taskId)
-            """
-            state.show("已下发，但没查到预约任务", ok: false)
-        } else {
+        var log: [String] = []
+        for (name, json) in tries {
+            let sent = await state.perform("ReserveCycleOpenAir", jsonParams: json)
+            guard let sent else {
+                log.append("【\(name)】没拿到回包（网络或凭据问题）")
+                break
+            }
+            if !sent.ok {
+                log.append("""
+                【\(name)】code=\(sent.code.isEmpty ? "空" : sent.code) \(sent.message)
+                原文：\(sent.raw)
+                """)
+                // 要控车码：输完会自动带着原来的参数重发（r58 起不会再丢参数）
+                let m = sent.message
+                let pinWords = ["控车码", "密码", "鉴权", "PIN", "pin"]
+                if sent.code == "3" || pinWords.contains(where: { m.contains($0) }) {
+                    log.append("已弹出控车密码，输完会自动重发；回来点「应用到车辆」可复查")
+                    break
+                }
+                // 参数类错误才换下一种写法；其余（风控、设备未登记）直接停
+                if ["", "10", "2", "40008", "500"].contains(sent.code) { continue }
+                break
+            }
+            // 回执成功：任务接口是异步落库，多查几次
+            var tasks: [JSONObject] = []
+            for delay in [0.6, 1.6, 2.6] as [Double] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                tasks = await state.activeTasks("air")
+                if !tasks.isEmpty { break }
+            }
+            if tasks.isEmpty {
+                log.append("""
+                【\(name)】回执成功 task=\(sent.taskId ?? "-")，但 air-tasks 仍为空
+                timeHour=\(json["timeHour"] ?? "") weeks=\(json["weeks"] ?? "") airTemperature=\(temp) taskId=\(taskId.isEmpty ? "空" : taskId)
+                原文：\(sent.raw)
+                """)
+                continue
+            }
             resultText = "已预约：\(Self.taskText(tasks.first))"
             state.show("预约空调已生效", ok: true)
             reload?()
             dismiss()
+            return
         }
+        resultText = log.joined(separator: "\n\n")
     }
 
     private func cancel() async {
@@ -226,7 +253,10 @@ struct AirScheduleView: View {
             reload?()
             dismiss()
         } else {
-            resultText = "取消失败：code=\(r?.code ?? "-") \(r?.message ?? "")"
+            resultText = """
+            取消失败：code=\(r?.code.isEmpty == false ? r!.code : "空") \(r?.message ?? "")
+            原文：\(r?.raw ?? "-")
+            """
         }
     }
 
