@@ -253,8 +253,9 @@ struct AirScheduleView: View {
             reload?()
             dismiss()
         } else {
+            let codeText = (r?.code).flatMap { $0.isEmpty ? nil : $0 } ?? "空"
             resultText = """
-            取消失败：code=\(r?.code.isEmpty == false ? r!.code : "空") \(r?.message ?? "")
+            取消失败：code=\(codeText) \(r?.message ?? "")
             原文：\(r?.raw ?? "-")
             """
         }

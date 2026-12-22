@@ -770,9 +770,9 @@ final class AppState: ObservableObject {
                     show("这台设备还没登记，先验证一下", ok: false)
                     return sent
                 }
-                show(sent.message.isEmpty
-                     ? "下发失败 code=\(sent.code.isEmpty ? "空" : sent.code)"
-                     : sent.message, ok: false)
+                let codeText = sent.code.isEmpty ? "空" : sent.code
+                let failText = sent.message.isEmpty ? ("下发失败 code=" + codeText) : sent.message
+                show(failText, ok: false)
                 return sent
             }
             guard waitForResult else {
