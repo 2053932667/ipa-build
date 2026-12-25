@@ -798,8 +798,14 @@ final class AppState: ObservableObject {
             }
             return r
         } catch {
+            // 异常也要留下痕迹并回给调用方：以前返回 nil，预约空调页只能显示
+            // 「没拿到回包」，真正的报错（如 OAEP 超长）被吞掉了
+            let fail = ControlOutcome(ok: false, taskId: nil, status: "",
+                                      code: "EX", message: error.localizedDescription,
+                                      raw: "本地异常（未收到服务端回包）：\(error)")
+            recordDebug(cloud, fail, pin: pin)
             show("下发异常：\(error.localizedDescription)", ok: false)
-            return nil
+            return fail
         }
     }
 
@@ -897,7 +903,8 @@ final class AppState: ObservableObject {
         for (i, step) in scene.steps.enumerated() {
             sceneRun[scene.key] = .running(step: i)
             let r = await perform(step.command, params: step.params)
-            if r == nil {
+            // EX=本地异常（r60 起不再返回 nil），与旧版 nil 同样中止场景
+            if r == nil || r?.code == "EX" {
                 sceneRun[scene.key] = .failed("第 \(i + 1) 步下发失败")
                 return
             }

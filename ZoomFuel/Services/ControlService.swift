@@ -33,14 +33,18 @@ struct ControlService {
         let key = try await publicKey(token: token, carId: carId, mobile: phone)
         let limit = Identity.oaepLimit(keyBits: RSATool.keyBits(key))
 
-        // 3) 组内层 JSON：cmd / type / deviceId / pinVerifyCode + 业务参数
-        //    APK 里这些参数是 gson 直接从模型对象序列化的，类型是 bool/int/数组，
-        //    不是全字符串——预约充电这类接口会按类型校验，字符串会被当成无效值。
-        var inner: [String: Any] = ["cmd": cloud, "type": cloud, "deviceId": deviceId]
-        if let pin, !pin.isEmpty { inner["pin"] = pin }
+        // 3) 组内层 JSON —— 严格照官方 CloudControlImpl.sendV4：
+        //    密文里只放 cmd / type / pin / deviceId / pinVerifyCode（外加 ENCRYPT_KEYS 四个键，
+        //    有就带）。业务参数（taskId/airTemperature/timeHour/weeks 等）一律不进密文，
+        //    只平铺到表单。RSA-OAEP-SHA256 在 2048 位 key 下明文上限 190 字节，
+        //    r58 把 5 个预约参数塞进密文导致 277 字节直接超长抛错，这就是「没拿到回包」的根因。
+        var inner: [String: Any] = ["cmd": cloud, "type": cloud,
+                                    "pin": pin ?? "", "deviceId": deviceId]
         if !pinVerify.isEmpty { inner["pinVerifyCode"] = pinVerify }
-        for (k, v) in params where !v.isEmpty { inner[k] = v }
-        for (k, v) in jsonParams { inner[k] = v }
+        for k in Self.encryptKeys {
+            if let v = params[k], !v.isEmpty { inner[k] = v }
+            else if let v = jsonParams[k] { inner[k] = v }
+        }
 
         var plain = try compactJSON(inner)
         // 超长先丢 pin（type 绝不能省，省了回 code=10）
@@ -50,31 +54,17 @@ struct ControlService {
         }
         if plain.data(using: .utf8)!.count > limit {
             throw ApiError(code: "OAEP",
-                           message: "明文 \(plain.data(using: .utf8)!.count) 字节，超过上限 \(limit)。检查 deviceId 是否为 16 位 hex")
+                           message: "密文明文 \(plain.data(using: .utf8)!.count) 字节，超过上限 \(limit)")
         }
         guard let cipher = RSATool.encrypt(plain, with: key) else {
             throw ApiError(code: "RSA", message: "加密失败")
         }
 
         var fields = ["s": cipher, "carId": carId, "token": token, "isNev": "0"]
-        // 官方 App（CloudControlImpl）除把参数塞进密文 s，还把同一批参数平铺成表单字段
-        // 再发一遍（putIfAbsent）；服务端有的校验只认表单那份，所以一开始就都带上。
+        // 官方把业务参数平铺成表单字段（putIfAbsent，不覆盖 s/carId/token/isNev），
+        // 服务端从表单读业务参数、从密文读指令与凭据。
         for (k, v) in Self.formArgs(params: params, jsonParams: jsonParams) { fields[k] = v }
-        var resp = try await api.postForm("/app-third/api/v4/control/execute", fields: fields)
-
-        // 40008 / 空回包：改成「参数只放表单、密文里不带」，官方另一种下发形态
-        if hasArgs(params: params, jsonParams: jsonParams),
-           controlCode(resp) == "40008" || controlCode(resp).isEmpty {
-            var outer = inner
-            for k in params.keys { outer.removeValue(forKey: k) }
-            for k in jsonParams.keys { outer.removeValue(forKey: k) }
-            let plain2 = try compactJSON(outer)
-            if let cipher2 = RSATool.encrypt(plain2, with: key) {
-                var f2 = ["s": cipher2, "carId": carId, "token": token, "isNev": "0"]
-                for (k, v) in Self.formArgs(params: params, jsonParams: jsonParams) { f2[k] = v }
-                resp = try await api.postForm("/app-third/api/v4/control/execute", fields: f2)
-            }
-        }
+        let resp = try await api.postForm("/app-third/api/v4/control/execute", fields: fields)
 
         let code = controlCode(resp)
         guard code == "0" else {
@@ -92,21 +82,24 @@ struct ControlService {
                               raw: rawJSON(resp))
     }
 
-    /// 平铺到表单的业务参数（去掉协议自带键，避免覆盖 s/carId/token）
+    /// 官方 ENCRYPT_KEYS：只有这四个键允许进密文（CloudControlImpl 第 9 行）
+    static let encryptKeys: Set<String> = ["wifiPassword", "appId", "random", "timestamp"]
+    /// 官方 LOCAL_ONLY_KEYS：只走蓝牙、永不发云端的键
+    static let localOnlyKeys: Set<String> = ["sts", "lv", "lf", "rf", "v"]
+
+    /// 平铺到表单的业务参数（去掉协议自带键与本地专用键，避免覆盖 s/carId/token）
     static func formArgs(params: [String: String], jsonParams: [String: Any]) -> [String: String] {
         let reserved: Set<String> = ["s", "carId", "token", "isNev",
                                      "cmd", "type", "deviceId", "pin", "pinVerifyCode"]
         var out: [String: String] = [:]
-        for (k, v) in params where !v.isEmpty && !reserved.contains(k) { out[k] = v }
-        for (k, v) in jsonParams where !reserved.contains(k) {
+        for (k, v) in params where !v.isEmpty && !reserved.contains(k) && !localOnlyKeys.contains(k) {
+            out[k] = v
+        }
+        for (k, v) in jsonParams where !reserved.contains(k) && !localOnlyKeys.contains(k) {
             if let s = v as? String, s.isEmpty { continue }
             out[k] = "\(v)"
         }
         return out
-    }
-
-    private func hasArgs(params: [String: String], jsonParams: [String: Any]) -> Bool {
-        !Self.formArgs(params: params, jsonParams: jsonParams).isEmpty
     }
 
     // MARK: - 回执

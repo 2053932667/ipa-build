@@ -199,7 +199,7 @@ struct AirScheduleView: View {
         for (name, json) in tries {
             let sent = await state.perform("ReserveCycleOpenAir", jsonParams: json)
             guard let sent else {
-                log.append("【\(name)】没拿到回包（网络或凭据问题）")
+                log.append("【\(name)】未下发：未登录/没网/上一条指令还在执行（看顶部提示）")
                 break
             }
             if !sent.ok {
